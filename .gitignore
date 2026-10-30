@@ -1,0 +1,9 @@
+node_modules
+dist
+.env.local
+.env.*.local
+.vercel
+
+# Fichier de recherches personnelles : exclu pour ne pas le publier par erreur.
+# Retirer cette ligne pour le versionner.
+Koch_Gunsbach_dossier.md

@@ -1,0 +1,407 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { unlinkChild, unlinkSpouse } from '../gedcom/edit'
+import { ageAt, fullName, parentsOf, siblingsOf, unionsOf, type Family, type GEvent, type Media, type Person } from '../gedcom/model'
+import { serialize, type GNode } from '../gedcom/parse'
+import { useEditor } from '../editor'
+import { href } from '../router'
+import { Citations, Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common'
+import { MediaDialog, MediaThumb, MediaViewer, Portrait } from './MediaUI'
+import { AddPersonDialog, CitationsDialog, confirmDeletePerson, EventDialog, IdentityDialog, NotesDialog, type Relation } from './EditDialogs'
+
+interface TimelineItem {
+  e: GEvent
+  kind: 'self' | 'family' | 'relative'
+  who?: Person
+  relation?: string
+  family?: Family
+}
+
+type Dialog =
+  | { type: 'identity' }
+  | { type: 'event'; owner: GNode; kind: 'INDI' | 'FAM'; event?: GEvent; defaultTag?: string }
+  | { type: 'notes' }
+  | { type: 'citations' }
+  | { type: 'add'; relation: Relation; familyId?: string }
+  | { type: 'media'; media?: Media; files?: File[]; owner?: GNode }
+
+const relLabel = (p: Person, m: string, f: string, u: string) => (p.sex === 'M' ? m : p.sex === 'F' ? f : u)
+
+/** Carte de personne avec bouton « détacher » au survol. */
+function RelChip({ p, onUnlink, title }: { p: Person; onUnlink: () => void; title: string }) {
+  return (
+    <div className="relchip">
+      <PersonChip p={p} />
+      <button type="button" className="unlink" title={title} onClick={onUnlink}>
+        ✕
+      </button>
+    </div>
+  )
+}
+
+function AddButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" className="chip chip-add" onClick={onClick}>
+      + {children}
+    </button>
+  )
+}
+
+function EditIcon({ onClick, title }: { onClick: () => void; title: string }) {
+  return (
+    <button type="button" className="editbtn" onClick={onClick} title={title} aria-label={title}>
+      ✎
+    </button>
+  )
+}
+
+export function PersonPage({ id }: { id: string }) {
+  const db = useDb()
+  const editor = useEditor()
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [viewer, setViewer] = useState<number | null>(null)
+  const [dropping, setDropping] = useState(false)
+  const p = db.persons.get(id)
+  useKey('e', useCallback(() => setDialog({ type: 'identity' }), []), !dialog && viewer === null && !!p)
+
+  const data = useMemo(() => {
+    if (!p) return null
+    const parents = parentsOf(db, p)
+    const siblings = siblingsOf(db, p)
+    const unions = unionsOf(db, p)
+
+    // Chronologie : événements propres + mariages, naissances des enfants, décès des proches
+    const items: TimelineItem[] = p.events.map((e) => ({ e, kind: 'self' }))
+    for (const u of unions) {
+      for (const e of u.family.events) items.push({ e, kind: 'family', who: u.spouse, relation: 'avec', family: u.family })
+      for (const c of u.children) {
+        if (c.birth) items.push({ e: c.birth, kind: 'relative', who: c, relation: relLabel(c, 'de son fils', 'de sa fille', 'de son enfant') })
+      }
+      if (u.spouse?.death?.date) items.push({ e: u.spouse.death, kind: 'relative', who: u.spouse, relation: relLabel(u.spouse, 'de son époux', 'de son épouse', 'de son conjoint') })
+    }
+    for (const [par, rel] of [[parents.father, 'de son père'], [parents.mother, 'de sa mère']] as const) {
+      if (par?.death?.date) items.push({ e: par.death, kind: 'relative', who: par, relation: rel })
+    }
+    const birthSort = p.birth?.date?.sort ?? 0
+    const deathSort = p.death?.date?.sort ?? Infinity
+    const timeline = items
+      .filter((it) => it.kind !== 'relative' || ((it.e.date?.sort ?? 0) >= birthSort && (it.e.date?.sort ?? 0) <= deathSort))
+      .map((it, i) => ({ ...it, i }))
+      .sort((a, b) => (a.e.date?.sort || 9e9) - (b.e.date?.sort || 9e9) || a.i - b.i)
+
+    const gallery: { m: Media; owner: GNode; context?: string }[] = [
+      ...p.media.map((m) => ({ m, owner: p.node })),
+      ...[...p.events, ...unions.flatMap((u) => u.family.events)].flatMap((e) =>
+        e.media.map((m) => ({ m, owner: e.node, context: [e.label, e.date?.year].filter(Boolean).join(' ') })),
+      ),
+    ]
+
+    return { parents, siblings, unions, timeline, gallery }
+  }, [db, p])
+
+  if (!p || !data) return <Empty>Personne introuvable ({id}).</Empty>
+  const { parents, siblings, unions, timeline, gallery } = data
+  const openMedia = (m: Media) => setViewer(gallery.findIndex((g) => g.m.node === m.node))
+  const deathAge = p.death?.tag === 'DEAT' ? ageAt(p, p.death.date) : undefined
+  const close = () => setDialog(null)
+  const parentFam = parents.family
+
+  const unlinkParent = (parent: Person) =>
+    parentFam && editor.apply(`${fullName(parent)} détaché(e) comme parent`, (d) => unlinkSpouse(d, parentFam.id, parent.id))
+
+  return (
+    <article className="person">
+      <header className={`person-head head-${p.sex}`}>
+        <Portrait media={p.media} />
+        <div className="person-head-text">
+          <h1>
+            {p.title && <span className="person-title">{p.title} </span>}
+            {p.given} <span className="surname">{p.surname}</span>
+            <EditIcon onClick={() => setDialog({ type: 'identity' })} title="Modifier l’identité (E)" />
+          </h1>
+          {p.nickname && <div className="muted">dit « {p.nickname} »</div>}
+          <div className="person-vitals">
+            {p.birth ? (
+              <div>
+                <span className="vital-sym">{p.birth.tag === 'BIRT' ? '✶' : '≈'}</span> {p.birth.tag === 'BIRT' ? 'Né' : 'Baptisé'}
+                {p.sex === 'F' ? 'e' : ''} <EventLine e={p.birth} />
+                <EditIcon onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', event: p.birth })} title="Modifier" />
+              </div>
+            ) : (
+              <button type="button" className="linklike small" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', defaultTag: 'BIRT' })}>
+                + Ajouter la naissance
+              </button>
+            )}
+            {p.death ? (
+              <div>
+                <span className="vital-sym">✝</span> {p.death.tag === 'DEAT' ? 'Décédé' : 'Inhumé'}
+                {p.sex === 'F' ? 'e' : ''} <EventLine e={p.death} />
+                {deathAge !== undefined && <span className="muted"> — à {deathAge} ans</span>}
+                <EditIcon onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', event: p.death })} title="Modifier" />
+              </div>
+            ) : (
+              <button type="button" className="linklike small" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', defaultTag: 'DEAT' })}>
+                + Ajouter le décès
+              </button>
+            )}
+          </div>
+          {p.occupations.length > 0 && <div className="occupations">{p.occupations.join(' · ')}</div>}
+        </div>
+        <nav className="person-actions">
+          <a className="btn" href={href('arbre', p.id)} title="Raccourci : A">
+            🌳 Ascendance
+          </a>
+          <a className="btn" href={href('descendance', p.id)} title="Raccourci : D">
+            ⤵ Descendance
+          </a>
+          <button type="button" className="btn" onClick={() => confirmDeletePerson(editor, p)} title="Supprimer cette personne">
+            🗑
+          </button>
+        </nav>
+      </header>
+
+      <div className="person-grid">
+        <section className="card family">
+          <h2>Famille</h2>
+          <h3>Parents</h3>
+          <div className="chips two">
+            {parents.father ? (
+              <RelChip p={parents.father} title="Détacher ce père" onUnlink={() => unlinkParent(parents.father!)} />
+            ) : (
+              <AddButton onClick={() => setDialog({ type: 'add', relation: 'father' })}>Ajouter le père</AddButton>
+            )}
+            {parents.mother ? (
+              <RelChip p={parents.mother} title="Détacher cette mère" onUnlink={() => unlinkParent(parents.mother!)} />
+            ) : (
+              <AddButton onClick={() => setDialog({ type: 'add', relation: 'mother' })}>Ajouter la mère</AddButton>
+            )}
+          </div>
+          {parentFam && (parents.father || parents.mother) && (
+            <div className="small muted">
+              {parentFam.marriage ? (
+                <>
+                  Mariés <EventLine e={parentFam.marriage} />{' '}
+                </>
+              ) : null}
+              <button
+                type="button"
+                className="linklike"
+                onClick={() =>
+                  setDialog({ type: 'event', owner: parentFam.node, kind: 'FAM', event: parentFam.marriage, defaultTag: 'MARR' })
+                }
+              >
+                {parentFam.marriage ? 'modifier' : '+ mariage des parents'}
+              </button>
+            </div>
+          )}
+
+          <h3>
+            Frères et sœurs {siblings.length > 0 && `(${siblings.length})`}
+          </h3>
+          <div className="chips">
+            {siblings.map((s) => (
+              <PersonChip key={s.id} p={s} />
+            ))}
+            <AddButton onClick={() => setDialog({ type: 'add', relation: 'sibling' })}>Frère / sœur</AddButton>
+          </div>
+
+          {unions.map((u, i) => (
+            <div className="union" key={u.family.id}>
+              <h3>
+                {unions.length > 1 ? `Union ${i + 1}` : 'Union'}
+                {u.family.marriage && (
+                  <span className="union-date">
+                    {' '}
+                    — <EventLine e={u.family.marriage} />
+                  </span>
+                )}
+                <EditIcon
+                  onClick={() => setDialog({ type: 'event', owner: u.family.node, kind: 'FAM', event: u.family.marriage, defaultTag: 'MARR' })}
+                  title={u.family.marriage ? 'Modifier le mariage' : 'Ajouter le mariage'}
+                />
+              </h3>
+              {u.spouse ? (
+                <RelChip p={u.spouse} title="Détacher ce conjoint" onUnlink={() => editor.apply(`${fullName(u.spouse!)} détaché(e)`, (d) => unlinkSpouse(d, u.family.id, u.spouse!.id))} />
+              ) : (
+                <div className="chip chip-empty">Conjoint inconnu</div>
+              )}
+              <h4>Enfants {u.children.length > 0 && `(${u.children.length})`}</h4>
+              <div className="chips">
+                {u.children.map((c) => (
+                  <RelChip key={c.id} p={c} title="Détacher cet enfant" onUnlink={() => editor.apply(`${fullName(c)} détaché(e)`, (d) => unlinkChild(d, u.family.id, c.id))} />
+                ))}
+                <AddButton onClick={() => setDialog({ type: 'add', relation: 'child', familyId: u.family.id })}>Enfant</AddButton>
+              </div>
+              <Notes list={u.family.notes} />
+            </div>
+          ))}
+          <div className="chips union-add">
+            <AddButton onClick={() => setDialog({ type: 'add', relation: 'spouse' })}>{unions.length ? 'Autre union' : 'Conjoint'}</AddButton>
+            {!unions.length && <AddButton onClick={() => setDialog({ type: 'add', relation: 'child' })}>Enfant (conjoint inconnu)</AddButton>}
+          </div>
+        </section>
+
+        <section className="card">
+          <div className="card-head">
+            <h2>Chronologie</h2>
+            <button type="button" className="btn small" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI' })}>
+              + Événement
+            </button>
+          </div>
+          {timeline.length ? (
+            <ol className="timeline">
+              {timeline.map(({ e, kind, who, relation, family, i }) => {
+                const age = e === p.birth ? undefined : ageAt(p, e.date)
+                const editable = kind === 'self' || kind === 'family'
+                return (
+                  <li key={i} className={`tl-${kind} tl-${e.tag} ${editable ? 'editable' : ''}`}>
+                    <div className="tl-date">
+                      {e.date?.year ?? '—'}
+                      {age !== undefined && <span className="tl-age">{age} ans</span>}
+                    </div>
+                    <div className="tl-body">
+                      <div className="tl-title">
+                        {e.label}
+                        {kind === 'relative' && who && (
+                          <>
+                            {' '}
+                            {relation} <PersonLink p={who} />
+                          </>
+                        )}
+                        {kind === 'family' && who && (
+                          <>
+                            {' '}
+                            avec <PersonLink p={who} />
+                          </>
+                        )}
+                        {e.value && kind === 'self' && <span className="tl-value"> : {e.value}</span>}
+                        {editable && (
+                          <EditIcon
+                            title="Modifier"
+                            onClick={() =>
+                              setDialog(kind === 'self' ? { type: 'event', owner: p.node, kind: 'INDI', event: e } : { type: 'event', owner: family!.node, kind: 'FAM', event: e })
+                            }
+                          />
+                        )}
+                      </div>
+                      <div className="tl-detail">
+                        <EventLine e={e} />
+                        {e.age && <span className="muted"> (âge indiqué : {e.age})</span>}
+                        {e.cause && <div className="muted">Cause : {e.cause}</div>}
+                        {e.address && <div className="muted">{e.address}</div>}
+                      </div>
+                      {editable && (
+                        <>
+                          <Notes list={e.notes} />
+                          <Citations list={e.citations} />
+                          {e.media.length > 0 && (
+                            <div className="tl-media">
+                              {e.media.map((m, k) => (
+                                <MediaThumb key={k} media={m} small onClick={() => openMedia(m)} />
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ol>
+          ) : (
+            <p className="muted">Aucun événement.</p>
+          )}
+        </section>
+
+        <section className="card">
+          <div className="card-head">
+            <h2>Notes</h2>
+            <button type="button" className="btn small" onClick={() => setDialog({ type: 'notes' })}>
+              {p.notes.length ? '✎ Modifier' : '+ Note'}
+            </button>
+          </div>
+          {p.altNames.length > 0 && <p className="muted">Autres noms : {p.altNames.join(', ')}</p>}
+          {p.notes.length ? <Notes list={p.notes} /> : <p className="muted small">Aucune note.</p>}
+        </section>
+
+        <section className="card">
+          <div className="card-head">
+            <h2>Sources</h2>
+            <button type="button" className="btn small" onClick={() => setDialog({ type: 'citations' })}>
+              {p.citations.length ? '✎ Modifier' : '+ Source'}
+            </button>
+          </div>
+          {p.citations.length ? <Citations list={p.citations} /> : <p className="muted small">Aucune source attachée à la personne.</p>}
+        </section>
+
+        <section
+          className={`card media-card ${dropping ? 'dropping' : ''}`}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault()
+              setDropping(true)
+            }
+          }}
+          onDragLeave={() => setDropping(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDropping(false)
+            if (e.dataTransfer.files.length) setDialog({ type: 'media', files: [...e.dataTransfer.files] })
+          }}
+        >
+          <div className="card-head">
+            <h2>Médias {gallery.length > 0 && <span className="muted">({gallery.length})</span>}</h2>
+            <button type="button" className="btn small" onClick={() => setDialog({ type: 'media' })}>
+              + Photo / document
+            </button>
+          </div>
+          {gallery.length ? (
+            <div className="media-grid">
+              {gallery.map((g, i) => (
+                <MediaThumb key={i} media={g.m} context={g.context} onClick={() => setViewer(i)} />
+              ))}
+            </div>
+          ) : (
+            <p className="muted small">Glissez ici des photos, scans d’actes ou PDF.</p>
+          )}
+        </section>
+      </div>
+
+      <details className="raw">
+        <summary>Données GEDCOM brutes de {fullName(p)}</summary>
+        <pre>{serialize(p.node).join('\n')}</pre>
+      </details>
+
+      {viewer !== null && (
+        <MediaViewer
+          items={gallery.map((g) => g.m)}
+          start={viewer}
+          onClose={() => setViewer(null)}
+          onEdit={(m) => {
+            setViewer(null)
+            setDialog({ type: 'media', media: m, owner: gallery.find((g) => g.m === m)?.owner })
+          }}
+        />
+      )}
+      {dialog?.type === 'media' && <MediaDialog owner={dialog.owner ?? p.node} media={dialog.media} initialFiles={dialog.files} onClose={close} />}
+      {dialog?.type === 'identity' && <IdentityDialog person={p} onClose={close} />}
+      {dialog?.type === 'event' && <EventDialog owner={dialog.owner} kind={dialog.kind} event={dialog.event} defaultTag={dialog.defaultTag} onClose={close} />}
+      {dialog?.type === 'notes' && <NotesDialog owner={p.node} notes={p.notes} onClose={close} />}
+      {dialog?.type === 'citations' && <CitationsDialog owner={p.node} citations={p.citations} onClose={close} />}
+      {dialog?.type === 'add' && <AddPersonDialog person={p} relation={dialog.relation} familyId={dialog.familyId} onClose={close} />}
+    </article>
+  )
+}
+
+function useKey(key: string, fn: () => void, active: boolean) {
+  useEffect(() => {
+    if (!active) return
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== key || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.target instanceof Element && e.target.closest('input, textarea, select')) return
+      e.preventDefault()
+      fn()
+    }
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [key, fn, active])
+}

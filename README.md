@@ -1,0 +1,64 @@
+# Généa — explorateur GEDCOM
+
+Application web pour parcourir et modifier un arbre GEDCOM exporté depuis Filae ou tout autre logiciel de généalogie.
+Elle fonctionne entièrement dans le navigateur ; un compte (optionnel, via Supabase) permet de retrouver ses arbres et médias sur tous ses appareils.
+
+Mise en ligne (Supabase, GitHub, Vercel) : voir [DEPLOIEMENT.md](DEPLOIEMENT.md).
+
+## Lancer
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # génère dist/, servable depuis n'importe quel sous-dossier (chemins relatifs)
+```
+
+Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essayer avec un exemple »).
+
+## Fonctionnalités
+
+- Glisser-déposer du `.ged` ; le dernier fichier est conservé (IndexedDB) et rouvert automatiquement.
+- Encodages : UTF-8, UTF-16, ANSI/Windows-1252, ANSEL (détection automatique, y compris les fichiers mal étiquetés).
+- Dates en français : qualificatifs (vers, avant, entre…), calendrier julien, calendrier républicain avec conversion grégorienne.
+- Fiche individuelle : parents, fratrie, unions et enfants, chronologie avec âges et événements des proches, notes, sources, médias, données GEDCOM brutes.
+- Ascendance (3 à 6 générations, numéros Sosa, recentrage au clic) et descendance dépliable.
+- Index des patronymes, des lieux et des sources ; tableau de bord statistique.
+- Carte du monde des lieux (Leaflet), filtrable par naissances / mariages / décès. Les coordonnées du fichier (`MAP LATI/LONG`) sont utilisées si présentes ;
+  sinon, sur demande, les lieux sont localisés via geo.api.gouv.fr (communes françaises, grâce au code INSEE ou postal) puis Nominatim/OpenStreetMap.
+  Seuls les noms de lieux sont envoyés, et les résultats sont mémorisés dans le navigateur.
+- **Édition façon Filae** : identité, événements (date guidée : précision le / vers / avant / après / entre / de…à, jour, mois, année,
+  calendrier grégorien, républicain ou julien avec convertisseur républicain ⇄ grégorien ; saisie libre en français toujours possible),
+  ajout de père / mère / conjoint / enfant / frère ou sœur (nouvelle personne ou personne existante), détachement, suppression,
+  notes, sources (création, citation avec page et transcription), nouvel arbre à partir de zéro.
+  Annuler / rétablir (`Ctrl+Z` / `Ctrl+Y`), sauvegarde automatique dans le navigateur, export `.ged` (`Ctrl+S`) réimportable dans Filae.
+  Les balises non gérées par l'interface sont conservées telles quelles à l'export.
+- **Médias** : photos, scans d'actes et PDF par glisser-déposer sur la fiche (ou par URL), photo principale affichée en portrait,
+  documents rattachés à chaque événement (scan d'acte, photo, PDF) avec type de document (acte de naissance, recensement, fiche matricule…,
+  proposé selon l'événement, écrit en `FORM > MEDI`), visionneuse plein écran (`←` `→`). Les fichiers sont stockés dans le navigateur (IndexedDB) et référencés dans le GEDCOM (`OBJE` / `FILE medias/…`).
+  Import et export d'une archive `.zip` (arbre + médias) ; l'export `.ged` seul reste disponible pour Filae.
+- **Compte en ligne (optionnel)** : connexion par lien magique (e-mail, sans mot de passe), « Mes arbres », synchronisation automatique
+  de l'arbre et des médias, détection des modifications faites sur un autre appareil. Sans configuration Supabase, l'application reste en mode local.
+- Liste latérale virtualisée et filtrable (fluide sur de gros arbres), thème clair/sombre.
+
+## Raccourcis clavier
+
+| Touche | Action |
+| --- | --- |
+| `/` ou `Ctrl+K` | Recherche rapide (`Alt+↵` ouvre l'arbre) |
+| `L` | Filtrer la liste de gauche (`↑` `↓` `↵`) |
+| `F` / `A` / `D` | Fiche / Ascendance / Descendance |
+| `P` / `M` | Aller au père / à la mère |
+| `H` | Accueil |
+| `E` | Modifier l'identité (fiche) |
+| `N` | Nouvelle personne |
+| `Ctrl+Z` / `Ctrl+Y` | Annuler / rétablir |
+| `Ctrl+S` | Exporter le `.ged` |
+| `?` | Aide |
+
+## Structure
+
+- `src/gedcom/` — décodage, parseur, dates, modèle, opérations d'édition (indépendants de React)
+- `src/editor.tsx` — historique, sauvegarde automatique, export
+- `src/cloud/` — compte, arbres en ligne et synchronisation (Supabase) ; schéma SQL dans `supabase/schema.sql`
+- `src/components/` — vues
+- `src/router.ts` — routage par hash (`#/fiche/I12`), le bouton « précédent » fonctionne

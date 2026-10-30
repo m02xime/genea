@@ -1,0 +1,103 @@
+import { useState } from 'react'
+import { unionsOf, type Person } from '../gedcom/model'
+import { href } from '../router'
+import { Empty, EventLine, PersonChip, useDb } from './common'
+
+function countDescendants(db: ReturnType<typeof useDb>, p: Person, seen = new Set<string>()): number {
+  let n = 0
+  for (const u of unionsOf(db, p)) {
+    for (const c of u.children) {
+      if (seen.has(c.id)) continue
+      seen.add(c.id)
+      n += 1 + countDescendants(db, c, seen)
+    }
+  }
+  return n
+}
+
+function Node({ p, depth, openDepth, path }: { p: Person; depth: number; openDepth: number; path: Set<string> }) {
+  const db = useDb()
+  const unions = unionsOf(db, p)
+  const hasChildren = unions.some((u) => u.children.length)
+  const [open, setOpen] = useState(depth < openDepth)
+
+  return (
+    <li className="desc-node">
+      <div className="desc-row">
+        {hasChildren ? (
+          <button className="toggle" onClick={() => setOpen(!open)} aria-label={open ? 'Replier' : 'Déplier'}>
+            {open ? '▾' : '▸'}
+          </button>
+        ) : (
+          <span className="toggle-spacer" />
+        )}
+        <span className="gen-badge">G{depth + 1}</span>
+        <PersonChip p={p} view="descendance" />
+        {unions.map((u) => u.spouse && (
+          <span className="desc-spouse" key={u.family.id}>
+            <span className="muted">∞</span> <PersonChip p={u.spouse} />
+          </span>
+        ))}
+      </div>
+      {open && hasChildren && (
+        <ul>
+          {unions.map((u) =>
+            u.children.map((c) =>
+              path.has(c.id) ? null : (
+                <Node key={u.family.id + c.id} p={c} depth={depth + 1} openDepth={openDepth} path={new Set([...path, c.id])} />
+              ),
+            ),
+          )}
+        </ul>
+      )}
+    </li>
+  )
+}
+
+export function Descendants({ id }: { id: string }) {
+  const db = useDb()
+  const [openDepth, setOpenDepth] = useState(2)
+  const [key, setKey] = useState(0)
+  const root = db.persons.get(id)
+  if (!root) return <Empty>Personne introuvable.</Empty>
+  const total = countDescendants(db, root)
+
+  const expand = (d: number) => {
+    setOpenDepth(d)
+    setKey((k) => k + 1)
+  }
+
+  return (
+    <div className="desc-page">
+      <div className="toolbar">
+        <h1>
+          Descendance de {root.given} <span className="surname">{root.surname}</span>
+        </h1>
+        <div className="seg">
+          <button onClick={() => expand(1)}>Replier</button>
+          <button onClick={() => expand(3)}>3 gén.</button>
+          <button onClick={() => expand(99)}>Tout déplier</button>
+        </div>
+        <a className="btn" href={href('fiche', root.id)}>
+          Voir la fiche
+        </a>
+      </div>
+      <p className="muted small">
+        {total.toLocaleString('fr-FR')} descendant{total > 1 ? 's' : ''} connu{total > 1 ? 's' : ''}.
+        {root.birth && (
+          <>
+            {' '}
+            Né{root.sex === 'F' ? 'e' : ''} <EventLine e={root.birth} />.
+          </>
+        )}
+      </p>
+      {total ? (
+        <ul className="desc-tree" key={key}>
+          <Node p={root} depth={0} openDepth={openDepth} path={new Set([root.id])} />
+        </ul>
+      ) : (
+        <Empty>Aucun descendant connu.</Empty>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,201 @@
+// Couche d'édition : applique une modification, garde l'historique (annuler / rétablir),
+// sauvegarde automatiquement dans le navigateur et exporte le fichier GEDCOM.
+
+import { strToU8, zipSync, type Zippable } from 'fflate'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { prepareExport } from './gedcom/edit'
+import { buildDatabase, parseGedcom, type Database } from './gedcom/model'
+import { serializeAll } from './gedcom/parse'
+import { mediaBlob } from './media'
+import { mediaFilesOf } from './cloud/sync'
+import { getPref, saveFile, setPref } from './storage'
+
+const MAX_HISTORY = 50
+
+export interface Toast {
+  id: number
+  text: string
+  error?: boolean
+  undoable?: boolean
+}
+
+export interface Editor {
+  /** Exécute une modification ; renvoie le résultat de fn, ou undefined en cas d'erreur. */
+  apply: <T>(label: string, fn: (db: Database) => T) => T | undefined
+  undo: () => void
+  redo: () => void
+  canUndo: boolean
+  canRedo: boolean
+  dirty: boolean
+  /** Nombre de médias stockés localement et référencés par l'arbre (décide du choix .ged / .zip). */
+  countLocalMedia: () => Promise<number>
+  exportFile: (kind?: 'ged' | 'zip') => Promise<void>
+  toast: (text: string, opts?: { error?: boolean; undoable?: boolean }) => void
+}
+
+export const EditorContext = createContext<Editor | null>(null)
+export function useEditor(): Editor {
+  const e = useContext(EditorContext)
+  if (!e) throw new Error('Éditeur indisponible')
+  return e
+}
+
+interface Snapshot {
+  label: string
+  text: string
+}
+
+export function useEditorState(db: Database | null, setDb: (db: Database) => void, fileName: string) {
+  const dbRef = useRef(db)
+  dbRef.current = db
+  const undoStack = useRef<Snapshot[]>([])
+  const redoStack = useRef<Snapshot[]>([])
+  const [, setVersion] = useState(0)
+  const [dirty, setDirty] = useState(() => getPref('dirty') === '1')
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const saveTimer = useRef<number>()
+  const toastId = useRef(0)
+
+  const toast = useCallback((text: string, opts: { error?: boolean; undoable?: boolean } = {}) => {
+    const id = ++toastId.current
+    setToasts((t) => [...t.slice(-2), { id, text, ...opts }])
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), opts.error ? 6000 : 4500)
+  }, [])
+
+  const persist = useCallback(
+    (next: Database) => {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = window.setTimeout(() => {
+        saveFile({ name: fileName, text: serializeAll(next.roots), encoding: 'UTF-8', savedAt: Date.now() })
+      }, 400)
+      setDirty(true)
+      setPref('dirty', '1')
+    },
+    [fileName],
+  )
+
+  const commit = useCallback(
+    (next: Database) => {
+      setDb(next)
+      persist(next)
+      setVersion((v) => v + 1)
+    },
+    [setDb, persist],
+  )
+
+  const apply = useCallback(
+    <T,>(label: string, fn: (db: Database) => T): T | undefined => {
+      const current = dbRef.current
+      if (!current) return undefined
+      const before = serializeAll(current.roots)
+      try {
+        const result = fn(current)
+        const next = buildDatabase(current.roots)
+        undoStack.current = [...undoStack.current.slice(-MAX_HISTORY + 1), { label, text: before }]
+        redoStack.current = []
+        dbRef.current = next
+        commit(next)
+        toast(label, { undoable: true })
+        return result
+      } catch (e) {
+        // La modification a pu être appliquée en partie : on repart de l'état précédent
+        const restored = parseGedcom(before)
+        dbRef.current = restored
+        setDb(restored)
+        toast(e instanceof Error ? e.message : String(e), { error: true })
+        return undefined
+      }
+    },
+    [commit, setDb, toast],
+  )
+
+  const travel = useCallback(
+    (from: typeof undoStack, to: typeof undoStack, verb: string) => {
+      const current = dbRef.current
+      const snap = from.current.pop()
+      if (!current || !snap) return
+      to.current.push({ label: snap.label, text: serializeAll(current.roots) })
+      const next = parseGedcom(snap.text)
+      dbRef.current = next
+      commit(next)
+      toast(`${verb} : ${snap.label.charAt(0).toLowerCase()}${snap.label.slice(1)}`)
+    },
+    [commit, toast],
+  )
+  const undo = useCallback(() => travel(undoStack, redoStack, 'Annulé'), [travel])
+  const redo = useCallback(() => travel(redoStack, undoStack, 'Rétabli'), [travel])
+
+  const localMedia = useCallback(async () => {
+    const current = dbRef.current
+    if (!current) return []
+    const found: { path: string; blob: Blob }[] = []
+    for (const file of mediaFilesOf(current.roots)) {
+      const blob = await mediaBlob(file)
+      if (blob) found.push({ path: file, blob })
+    }
+    return found
+  }, [])
+
+  const countLocalMedia = useCallback(async () => (await localMedia()).length, [localMedia])
+
+  const exportFile = useCallback(
+    async (kind: 'ged' | 'zip' = 'ged') => {
+      const current = dbRef.current
+      if (!current) return
+      const base = fileName.replace(/\.(ged|gedcom|zip)$/i, '') || 'arbre'
+      const text = serializeAll(prepareExport(current.roots))
+      let blob: Blob
+      let name: string
+      let message = 'Fichier .ged exporté'
+      if (kind === 'zip') {
+        const files = await localMedia()
+        const zip: Zippable = { [`${base}.ged`]: strToU8(text) }
+        for (const { path, blob: b } of files) {
+          // Chemin relatif dans l'archive, identique à celui écrit dans le GEDCOM
+          const entry = path.replace(/\\/g, '/').replace(/^([a-z]:)?\/+/i, '')
+          zip[entry] = [new Uint8Array(await b.arrayBuffer()), { level: 0 }]
+        }
+        blob = new Blob([zipSync(zip)], { type: 'application/zip' })
+        name = `${base}.zip`
+        message = `Archive exportée : arbre + ${files.length} média${files.length > 1 ? 's' : ''}`
+      } else {
+        blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+        name = `${base}.ged`
+      }
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = name
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+      setDirty(false)
+      setPref('dirty', null)
+      toast(message)
+    },
+    [fileName, toast, localMedia],
+  )
+
+  /** À appeler quand un autre fichier est chargé. */
+  const reset = useCallback((isDirty = false) => {
+    undoStack.current = []
+    redoStack.current = []
+    setDirty(isDirty)
+    setPref('dirty', isDirty ? '1' : null)
+    setVersion((v) => v + 1)
+  }, [])
+
+  useEffect(() => () => window.clearTimeout(saveTimer.current), [])
+
+  const editor: Editor = {
+    apply,
+    undo,
+    redo,
+    canUndo: undoStack.current.length > 0,
+    canRedo: redoStack.current.length > 0,
+    dirty,
+    countLocalMedia,
+    exportFile,
+    toast,
+  }
+  return { editor, toasts, dismiss: (id: number) => setToasts((t) => t.filter((x) => x.id !== id)), reset }
+}
+
