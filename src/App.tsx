@@ -54,7 +54,11 @@ export function App() {
   const [publishing, setPublishing] = useState(false)
   const [conflictOpen, setConflictOpen] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
-  const { user, loading: authLoading, signOut } = useAuth()
+  const { user, loading: authLoading, signOut, linkError } = useAuth()
+  // Lien de connexion ouvert sur le mauvais appareil, ou expiré : on explique et on propose le code
+  useEffect(() => {
+    if (linkError) setLoginOpen(true)
+  }, [linkError])
   const route = useRoute()
   const { editor, toasts, dismiss, reset } = useEditorState(db, setDb, meta.name)
 

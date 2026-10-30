@@ -24,7 +24,10 @@ Compter environ 20 minutes. Sans l'étape 1, l'application fonctionne quand mêm
 > **E-mails** : le service d'envoi intégré à Supabase est limité à quelques e-mails par heure et réservé aux tests.
 > Pour un usage réel, brancher un SMTP gratuit dans **Authentication → Emails → SMTP Settings**,
 > par exemple [Brevo](https://www.brevo.com) (300 e-mails/jour) ou [Resend](https://resend.com) (3 000/mois).
-> On peut aussi traduire le modèle d'e-mail « Magic Link » en français dans **Authentication → Emails → Templates**.
+> Les modèles **Magic link or OTP** et **Confirm sign up** (**Authentication → Emails → Templates**) doivent contenir
+> à la fois `{{ .ConfirmationURL }}` (le lien) et `{{ .Token }}` (le code). Le lien ne fonctionne que dans le navigateur
+> où la connexion a été demandée ; le code permet de lire l'e-mail sur un autre appareil (téléphone) et de le saisir
+> dans la fenêtre de connexion. La longueur du code se règle dans **Sign In / Providers → Email** (*Email OTP Length*).
 
 Quotas gratuits : 500 Mo de base (des centaines d'arbres), 1 Go de fichiers médias, 50 000 utilisateurs.
 Un projet gratuit inactif pendant 7 jours est mis en pause ; il se réactive d'un clic depuis le tableau de bord.
