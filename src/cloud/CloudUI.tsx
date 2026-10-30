@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Field, Modal } from '../components/forms'
 import { href } from '../router'
+import { getPref, setPref } from '../storage'
 import { useAuth } from './auth'
 import { cloudEnabled } from './supabase'
 import type { SyncStatus } from './sync'
@@ -8,20 +9,42 @@ import { deleteTree, listTrees, renameTree, type TreeSummary } from './trees'
 
 // ——— Connexion ———
 
+// Demande en cours gardée une heure : on peut fermer la fenêtre, lire l'e-mail ailleurs, puis revenir saisir le code
+const PENDING_MS = 60 * 60 * 1000
+
+function readPending(): string | null {
+  try {
+    const p = JSON.parse(getPref('login-pending') ?? 'null') as { email: string; at: number } | null
+    return p && Date.now() - p.at < PENDING_MS ? p.email : null
+  } catch {
+    return null
+  }
+}
+
 export function LoginDialog({ onClose }: { onClose: () => void }) {
-  const { sendMagicLink } = useAuth()
-  const [email, setEmail] = useState('')
-  const [sent, setSent] = useState(false)
+  const { sendMagicLink, verifyCode, linkError, clearLinkError } = useAuth()
+  const [pending] = useState(readPending)
+  const [email, setEmail] = useState(pending ?? '')
+  const [sent, setSent] = useState(!!pending)
+  const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  // Le message du lien (expiré, ouvert ailleurs) reste affiché jusqu'à une nouvelle action ou la fermeture
+  const close = () => {
+    clearLinkError()
+    onClose()
+  }
 
   const send = async () => {
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError('Adresse e-mail invalide.')
+    clearLinkError()
     setBusy(true)
     setError(undefined)
     try {
       await sendMagicLink(email)
+      setPref('login-pending', JSON.stringify({ email: email.trim(), at: Date.now() }))
       setSent(true)
+      setCode('')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -29,24 +52,79 @@ export function LoginDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  const verify = async () => {
+    const digits = code.replace(/\D/g, '')
+    if (digits.length < 6) return setError('Saisissez le code complet reçu dans l’e-mail.')
+    setBusy(true)
+    setError(undefined)
+    try {
+      await verifyCode(email, digits)
+      setPref('login-pending', null)
+      close()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setBusy(false)
+    }
+  }
+
+  const restart = () => {
+    setPref('login-pending', null)
+    setSent(false)
+    setCode('')
+    setError(undefined)
+  }
+
   return (
-    <Modal title="Se connecter" onClose={onClose} onSubmit={sent || busy ? undefined : send} submitLabel="Recevoir le lien">
+    <Modal
+      title="Se connecter"
+      onClose={close}
+      onSubmit={busy ? undefined : sent ? verify : send}
+      submitLabel={sent ? (busy ? 'Vérification…' : 'Se connecter') : busy ? 'Envoi…' : 'Recevoir l’e-mail'}
+    >
+      {linkError && <p className="login-notice">⚠ {linkError}</p>}
       {sent ? (
         <div className="login-sent">
           <div className="login-icon">📬</div>
           <p>
-            Un lien de connexion a été envoyé à <b>{email.trim()}</b>.
+            Un e-mail de connexion a été envoyé à <b>{email.trim()}</b>.
           </p>
           <p className="muted small">
-            Ouvrez-le <b>dans ce navigateur</b> : vous serez connecté et retrouverez vos arbres. Pensez à vérifier les indésirables.
+            <b>Sur cet appareil</b> : cliquez sur le lien de l’e-mail.
+            <br />
+            <b>E-mail lu ailleurs</b> (téléphone…) : saisissez ici le code qu’il contient.
           </p>
-          <button type="button" className="linklike small" onClick={() => setSent(false)}>
-            Utiliser une autre adresse
-          </button>
+          <Field label="Code reçu par e-mail">
+            <input
+              className="otp-input"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoFocus
+              maxLength={12}
+              placeholder="12345678"
+              value={code}
+              onChange={(e) => {
+                setCode(e.target.value.replace(/[^\d ]/g, ''))
+                setError(undefined)
+              }}
+            />
+          </Field>
+          {error && <p className="error small">{error}</p>}
+          <p className="small">
+            Pas reçu ? Vérifiez les indésirables, ou{' '}
+            <button type="button" className="linklike small" onClick={send} disabled={busy}>
+              renvoyer l’e-mail
+            </button>{' '}
+            ·{' '}
+            <button type="button" className="linklike small" onClick={restart}>
+              autre adresse
+            </button>
+          </p>
         </div>
       ) : (
         <>
-          <p className="muted small">Pas de mot de passe : vous recevez par e-mail un lien qui vous connecte. Le compte est créé à la première connexion.</p>
+          <p className="muted small">
+            Pas de mot de passe : vous recevez un e-mail avec un lien et un code de connexion. Le compte est créé à la première connexion.
+          </p>
           <Field label="Adresse e-mail">
             <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="vous@exemple.fr" />
           </Field>
