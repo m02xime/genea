@@ -1,0 +1,155 @@
+import { useMemo } from 'react'
+import { ageAt, splitPlace } from '../gedcom/model'
+import { href } from '../router'
+import { PersonChip, useDb } from './common'
+
+/** Page d'accueil : vue d'ensemble et statistiques de l'arbre. */
+export function Dashboard({ fileName, encoding, homeId }: { fileName: string; encoding: string; homeId?: string }) {
+  const db = useDb()
+
+  const s = useMemo(() => {
+    const persons = [...db.persons.values()]
+    const men = persons.filter((p) => p.sex === 'M').length
+    const women = persons.filter((p) => p.sex === 'F').length
+    const years = persons.flatMap((p) => [p.birthYear, p.deathYear]).filter((y): y is number => y !== undefined && y > 0)
+    const ages = persons.map((p) => (p.death?.tag === 'DEAT' ? ageAt(p, p.death.date) : undefined)).filter((a): a is number => a !== undefined)
+
+    const centuries = new Map<number, number>()
+    for (const p of persons) if (p.birthYear) centuries.set(Math.floor(p.birthYear / 100) + 1, (centuries.get(Math.floor(p.birthYear / 100) + 1) ?? 0) + 1)
+
+    const topNames = [...db.surnames.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 12)
+    const topPlaces = [...db.places.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 12)
+
+    const occ = new Map<string, number>()
+    for (const p of persons) for (const o of p.occupations) occ.set(o, (occ.get(o) ?? 0) + 1)
+    const topOcc = [...occ.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)
+
+    // Ancêtre le plus ancien (naissance la plus reculée)
+    const oldest = persons.filter((p) => p.birth?.date?.sort).sort((a, b) => a.birth!.date!.sort - b.birth!.date!.sort)[0]
+
+    return {
+      count: persons.length, men, women, families: db.families.size,
+      minYear: years.length ? Math.min(...years) : undefined,
+      maxYear: years.length ? Math.max(...years) : undefined,
+      avgAge: ages.length ? Math.round(ages.reduce((a, b) => a + b, 0) / ages.length) : undefined,
+      centuries: [...centuries.entries()].sort((a, b) => a[0] - b[0]),
+      topNames, topPlaces, topOcc, oldest,
+    }
+  }, [db])
+
+  const home = homeId ? db.persons.get(homeId) : undefined
+  const maxCentury = Math.max(1, ...s.centuries.map(([, n]) => n))
+  const maxName = s.topNames[0]?.[1].length ?? 1
+  const maxPlace = s.topPlaces[0]?.[1].length ?? 1
+  const maxOcc = s.topOcc[0]?.[1] ?? 1
+
+  return (
+    <div className="dashboard">
+      <div className="toolbar">
+        <h1>Vue d’ensemble</h1>
+        <span className="muted small">
+          {fileName} · {db.header.source ?? 'logiciel inconnu'}
+          {db.header.date && ` · exporté le ${db.header.date.toLowerCase()}`} · {encoding}
+        </span>
+      </div>
+
+      <div className="stats-row">
+        <div className="stat"><b>{s.count.toLocaleString('fr-FR')}</b><span>personnes</span></div>
+        <div className="stat"><b>{s.families.toLocaleString('fr-FR')}</b><span>familles</span></div>
+        <div className="stat"><b>{db.surnames.size.toLocaleString('fr-FR')}</b><span>patronymes</span></div>
+        <div className="stat"><b>{db.places.size.toLocaleString('fr-FR')}</b><span>lieux</span></div>
+        {s.minYear !== undefined && <div className="stat"><b>{s.minYear} – {s.maxYear}</b><span>période couverte</span></div>}
+        {s.avgAge !== undefined && <div className="stat"><b>{s.avgAge} ans</b><span>âge moyen au décès</span></div>}
+      </div>
+
+      <div className="dash-grid">
+        {(home || s.oldest) && (
+          <section className="card">
+            <h2>Points de départ</h2>
+            {home && (
+              <>
+                <h3>Dernière personne consultée</h3>
+                <PersonChip p={home} />
+              </>
+            )}
+            {s.oldest && (
+              <>
+                <h3>Ancêtre le plus ancien</h3>
+                <PersonChip p={s.oldest} />
+              </>
+            )}
+            <p className="muted small">
+              Astuce : <kbd>Ctrl</kbd>+<kbd>K</kbd> ou <kbd>/</kbd> pour chercher n’importe qui.
+            </p>
+          </section>
+        )}
+
+        <section className="card">
+          <h2>Répartition</h2>
+          <div className="gender-bar" title={`${s.men} hommes, ${s.women} femmes`}>
+            <span className="g-M" style={{ flex: s.men }} />
+            <span className="g-F" style={{ flex: s.women }} />
+            <span className="g-U" style={{ flex: s.count - s.men - s.women }} />
+          </div>
+          <p className="small">
+            <span className="sex-dot sex-M" /> {s.men} hommes &nbsp; <span className="sex-dot sex-F" /> {s.women} femmes
+            {s.count - s.men - s.women > 0 && <> &nbsp; <span className="sex-dot sex-U" /> {s.count - s.men - s.women} inconnus</>}
+          </p>
+          <h3>Naissances par siècle</h3>
+          <div className="bars">
+            {s.centuries.map(([c, n]) => (
+              <div className="bar-row" key={c}>
+                <span className="bar-label">{c}ᵉ s.</span>
+                <span className="bar"><span style={{ width: `${(n / maxCentury) * 100}%` }} /></span>
+                <span className="bar-n">{n}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="card">
+          <h2>Patronymes les plus fréquents</h2>
+          <div className="bars">
+            {s.topNames.map(([name, ps]) => (
+              <a className="bar-row" key={name} href={href('noms', name)}>
+                <span className="bar-label">{name}</span>
+                <span className="bar"><span style={{ width: `${(ps.length / maxName) * 100}%` }} /></span>
+                <span className="bar-n">{ps.length}</span>
+              </a>
+            ))}
+          </div>
+          <a className="more" href={href('noms')}>Tous les patronymes →</a>
+        </section>
+
+        <section className="card">
+          <h2>Lieux les plus cités</h2>
+          <div className="bars">
+            {s.topPlaces.map(([full, refs]) => (
+              <a className="bar-row" key={full} href={href('lieux', full)} title={full}>
+                <span className="bar-label">{splitPlace(full).name}</span>
+                <span className="bar"><span style={{ width: `${(refs.length / maxPlace) * 100}%` }} /></span>
+                <span className="bar-n">{refs.length}</span>
+              </a>
+            ))}
+          </div>
+          <a className="more" href={href('lieux')}>Tous les lieux →</a>
+        </section>
+
+        {s.topOcc.length > 0 && (
+          <section className="card">
+            <h2>Professions</h2>
+            <div className="bars">
+              {s.topOcc.map(([o, n]) => (
+                <div className="bar-row" key={o}>
+                  <span className="bar-label">{o}</span>
+                  <span className="bar"><span style={{ width: `${(n / maxOcc) * 100}%` }} /></span>
+                  <span className="bar-n">{n}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  )
+}

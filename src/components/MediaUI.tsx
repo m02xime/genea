@@ -1,0 +1,403 @@
+import { useEffect, useRef, useState } from 'react'
+import { addMedia, removeMedia, writeMedia } from '../gedcom/edit'
+import type { Media } from '../gedcom/model'
+import type { GNode } from '../gedcom/parse'
+import { useEditor } from '../editor'
+import { baseName, formOf, isImage, isPdf, mediaPath, storeMedia, useMediaUrl } from '../media'
+import { Field, Modal } from './forms'
+
+const titleOf = (m: Media) => m.title || baseName(m.file)
+
+// ——— Types de document ———
+
+export const DOC_TYPES = [
+  'Acte de naissance', 'Acte de baptême', 'Acte de mariage', 'Publication des bans', 'Contrat de mariage', 'Acte de divorce',
+  'Acte de décès', 'Acte d’inhumation', 'Recensement', 'Fiche matricule', 'Registre paroissial', 'Acte notarié', 'Testament',
+  'Succession', 'Naturalisation', 'Livret de famille', 'Document d’identité', 'Faire-part', 'Article de presse', 'Pierre tombale',
+  'Photo', 'Portrait', 'Carte postale', 'Lettre', 'Autre document',
+]
+
+/** Type proposé par défaut selon l'événement (comme Filae). */
+export function defaultDocType(tag?: string): string {
+  const map: Record<string, string> = {
+    BIRT: 'Acte de naissance', CHR: 'Acte de baptême', BAPM: 'Acte de baptême', MARR: 'Acte de mariage', MARB: 'Publication des bans',
+    MARC: 'Contrat de mariage', DIV: 'Acte de divorce', DEAT: 'Acte de décès', BURI: 'Acte d’inhumation', CENS: 'Recensement',
+    _MILT: 'Fiche matricule', WILL: 'Testament', PROB: 'Succession', NATU: 'Naturalisation',
+  }
+  return (tag && map[tag]) || 'Photo'
+}
+
+export function DocTypeSelect({ value, onChange, className }: { value: string; onChange: (v: string) => void; className?: string }) {
+  const options = value && !DOC_TYPES.includes(value) ? [value, ...DOC_TYPES] : DOC_TYPES
+  return (
+    <select className={className} value={value} onChange={(e) => onChange(e.target.value)} aria-label="Type de document">
+      <option value="">— type de document —</option>
+      {options.map((t) => (
+        <option key={t} value={t}>
+          {t}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+// ——— Vignette ———
+
+export function MediaThumb({ media, onClick, context, small }: { media: Media; onClick: () => void; context?: string; small?: boolean }) {
+  const url = useMediaUrl(media.file)
+  const img = isImage(media.file, media.form)
+  return (
+    <button
+      type="button"
+      className={`media-thumb ${media.primary ? 'primary' : ''} ${small ? 'small' : ''}`}
+      onClick={onClick}
+      title={[media.type, titleOf(media), context].filter(Boolean).join(' · ')}
+    >
+      {url && img ? (
+        <img src={url} alt={titleOf(media)} loading="lazy" />
+      ) : (
+        <span className="media-icon">{url === null ? '⚠' : isPdf(media.file, media.form) ? '📄' : img ? '🖼' : '📎'}</span>
+      )}
+      {media.type && <span className="media-type">{media.type}</span>}
+      {!small && (
+        <span className="media-caption">
+          {media.primary && <span title="Photo principale">★ </span>}
+          {titleOf(media)}
+          {context && <span className="media-context">{context}</span>}
+        </span>
+      )}
+    </button>
+  )
+}
+
+/** Portrait de l'en-tête : photo principale, sinon première image disponible. */
+export function Portrait({ media }: { media: Media[] }) {
+  const images = media.filter((m) => isImage(m.file, m.form))
+  const pick = images.find((m) => m.primary) ?? images[0]
+  const url = useMediaUrl(pick?.file)
+  return url ? <img className="portrait" src={url} alt="" /> : null
+}
+
+// ——— Visionneuse plein écran ———
+
+export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[]; start: number; onClose: () => void; onEdit: (m: Media) => void }) {
+  const [i, setI] = useState(start)
+  const m = items[i]
+  const url = useMediaUrl(m?.file)
+
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+      else if (e.key === 'ArrowRight') setI((x) => (x + 1) % items.length)
+      else if (e.key === 'ArrowLeft') setI((x) => (x - 1 + items.length) % items.length)
+    }
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [items.length, onClose])
+
+  if (!m) return null
+  const img = isImage(m.file, m.form)
+  return (
+    <div className="viewer" onMouseDown={onClose}>
+      <div className="viewer-stage" onMouseDown={(e) => e.stopPropagation()}>
+        {url === null ? (
+          <div className="viewer-missing">
+            ⚠ Fichier introuvable : <code>{m.file}</code>
+            <p className="muted small">Importez l’archive .zip contenant les médias, ou ajoutez à nouveau le fichier.</p>
+          </div>
+        ) : url && img ? (
+          <img src={url} alt={titleOf(m)} />
+        ) : url && isPdf(m.file, m.form) ? (
+          <iframe src={url} title={titleOf(m)} />
+        ) : (
+          <a className="btn" href={url ?? undefined} target="_blank" rel="noreferrer" download={baseName(m.file)}>
+            📎 Ouvrir {baseName(m.file)}
+          </a>
+        )}
+      </div>
+      <div className="viewer-bar" onMouseDown={(e) => e.stopPropagation()}>
+        {items.length > 1 && (
+          <button className="iconbtn" onClick={() => setI((i - 1 + items.length) % items.length)} title="Précédent (←)">
+            ‹
+          </button>
+        )}
+        <span className="viewer-title">
+          {m.primary && '★ '}
+          {m.type && <span className="media-type inline">{m.type}</span>} {titleOf(m)} {items.length > 1 && <span className="muted">· {i + 1} / {items.length}</span>}
+        </span>
+        {items.length > 1 && (
+          <button className="iconbtn" onClick={() => setI((i + 1) % items.length)} title="Suivant (→)">
+            ›
+          </button>
+        )}
+        {url && (
+          <a className="btn small" href={url} target="_blank" rel="noreferrer">
+            Ouvrir
+          </a>
+        )}
+        <button className="btn small" onClick={() => onEdit(m)}>
+          ✎ Modifier
+        </button>
+        <button className="iconbtn" onClick={onClose} title="Fermer (Échap)">
+          ✕
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ——— Ajout / modification ———
+
+interface MediaDialogProps {
+  owner: GNode
+  media?: Media
+  /** fichiers déposés directement sur la fiche */
+  initialFiles?: File[]
+  /** type de document proposé pour un nouvel ajout */
+  defaultType?: string
+  onClose: () => void
+}
+
+export function MediaDialog({ owner, media, initialFiles, defaultType, onClose }: MediaDialogProps) {
+  const editor = useEditor()
+  const [files, setFiles] = useState<File[]>(initialFiles ?? [])
+  const [url, setUrl] = useState('')
+  const [title, setTitle] = useState(media?.title ?? (initialFiles?.length === 1 ? initialFiles[0].name.replace(/\.[^.]+$/, '') : ''))
+  const [primary, setPrimary] = useState(media?.primary ?? false)
+  const [type, setType] = useState(media ? media.type ?? '' : defaultType ?? 'Photo')
+  const [over, setOver] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const preview = useMediaUrl(media?.file)
+  const single = files.length + (url.trim() ? 1 : 0) <= 1
+
+  const pick = (list: FileList | null) => {
+    if (!list?.length) return
+    const arr = [...list]
+    setFiles(arr)
+    if (arr.length === 1 && !title) setTitle(arr[0].name.replace(/\.[^.]+$/, ''))
+  }
+
+  const save = async () => {
+    if (media) {
+      editor.apply('Média modifié', () => writeMedia(owner, media.node!, media.record, { title, primary, type }))
+      onClose()
+      return
+    }
+    if (!files.length && !url.trim()) return
+    setBusy(true)
+    try {
+      // Les fichiers sont d'abord enregistrés dans le navigateur, puis référencés dans le GEDCOM
+      const stored: { path: string; file: File }[] = []
+      for (const f of files) {
+        const path = mediaPath(f.name)
+        await storeMedia(path, f)
+        stored.push({ path, file: f })
+      }
+      const n = stored.length + (url.trim() ? 1 : 0)
+      editor.apply(n > 1 ? `${n} médias ajoutés` : 'Média ajouté', () => {
+        stored.forEach(({ path, file }, i) =>
+          addMedia(owner, {
+            file: path,
+            form: formOf(file.name, file.type),
+            title: single ? title : file.name.replace(/\.[^.]+$/, ''),
+            primary: primary && i === 0,
+            type,
+          }),
+        )
+        if (url.trim()) addMedia(owner, { file: url.trim(), form: formOf(baseName(url.trim())), title, type, primary: primary && !stored.length })
+      })
+      onClose()
+    } catch (e) {
+      editor.toast(`Impossible d’enregistrer le fichier : ${e instanceof Error ? e.message : e}`, { error: true })
+      setBusy(false)
+    }
+  }
+
+  const remove = () => {
+    if (!media?.node) return
+    editor.apply('Média retiré', () => removeMedia(owner, media.node!))
+    onClose()
+  }
+
+  return (
+    <Modal
+      title={media ? 'Modifier le média' : 'Ajouter des photos ou documents'}
+      onClose={onClose}
+      onSubmit={busy ? undefined : save}
+      submitLabel={media ? 'Enregistrer' : 'Ajouter'}
+      wide
+      danger={
+        media && (
+          <button type="button" className="btn danger" onClick={remove}>
+            Retirer
+          </button>
+        )
+      }
+    >
+      {media ? (
+        <div className="media-edit-preview">
+          {preview && isImage(media.file, media.form) ? <img src={preview} alt="" /> : <code>{media.file}</code>}
+        </div>
+      ) : (
+        <>
+          <div
+            className={`dropzone small ${over ? 'over' : ''}`}
+            onDragOver={(e) => (e.preventDefault(), setOver(true))}
+            onDragLeave={() => setOver(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setOver(false)
+              pick(e.dataTransfer.files)
+            }}
+            onClick={() => input.current?.click()}
+            role="button"
+            tabIndex={0}
+          >
+            {files.length ? (
+              <span>
+                {files.length} fichier{files.length > 1 ? 's' : ''} : {files.map((f) => f.name).join(', ')}
+              </span>
+            ) : (
+              <span>
+                📷 Glissez des photos, scans d’actes ou PDF ici, ou <u>cliquez pour choisir</u>
+              </span>
+            )}
+            <input ref={input} type="file" multiple accept="image/*,application/pdf" hidden onChange={(e) => pick(e.target.files)} />
+          </div>
+          <Field label="Ou adresse web (URL) d’une image">
+            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" type="url" />
+          </Field>
+        </>
+      )}
+      <div className="grid2">
+        <Field label="Type de document">
+          <DocTypeSelect value={type} onChange={setType} />
+        </Field>
+        {single && (
+          <Field label="Titre">
+            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="ex. Acte n°412, Portrait vers 1900" />
+          </Field>
+        )}
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={primary} onChange={(e) => setPrimary(e.target.checked)} />
+        Photo principale (affichée comme portrait sur la fiche)
+      </label>
+      {!media && <p className="muted small">Les fichiers restent dans ce navigateur. Exportez en .zip pour les emporter avec l’arbre.</p>}
+    </Modal>
+  )
+}
+
+// ——— Documents d'un événement (édités dans la fenêtre de l'événement) ———
+
+export interface MediaDraft {
+  key: string
+  /** média existant (absent pour un nouvel ajout) */
+  media?: Media
+  file?: File
+  title: string
+  type: string
+  removed?: boolean
+}
+
+let draftKey = 0
+export const draftsFrom = (list: Media[]): MediaDraft[] =>
+  list.map((m) => ({ key: `m${draftKey++}`, media: m, title: m.title ?? '', type: m.type ?? '' }))
+
+/** Étape 1 (hors historique) : enregistre les nouveaux fichiers dans le navigateur. */
+export async function storeDrafts(drafts: MediaDraft[]): Promise<(MediaDraft & { path?: string })[]> {
+  const out: (MediaDraft & { path?: string })[] = []
+  for (const d of drafts) {
+    if (d.file && !d.removed) {
+      const path = mediaPath(d.file.name)
+      await storeMedia(path, d.file)
+      out.push({ ...d, path })
+    } else out.push(d)
+  }
+  return out
+}
+
+/** Étape 2 (dans la modification) : ajoute, modifie ou retire les médias sous l'événement. */
+export function applyDrafts(owner: GNode, drafts: (MediaDraft & { path?: string })[]) {
+  for (const d of drafts) {
+    if (d.media?.node) {
+      if (d.removed) removeMedia(owner, d.media.node)
+      else if (d.title !== (d.media.title ?? '') || d.type !== (d.media.type ?? ''))
+        writeMedia(owner, d.media.node, d.media.record, { title: d.title, type: d.type, primary: d.media.primary })
+    } else if (d.path && d.file) {
+      addMedia(owner, { file: d.path, form: formOf(d.file.name, d.file.type), title: d.title, type: d.type })
+    }
+  }
+}
+
+function DraftThumb({ draft }: { draft: MediaDraft }) {
+  const stored = useMediaUrl(draft.media?.file)
+  const [local, setLocal] = useState<string>()
+  useEffect(() => {
+    if (!draft.file) return
+    const u = URL.createObjectURL(draft.file)
+    setLocal(u)
+    return () => URL.revokeObjectURL(u)
+  }, [draft.file])
+  const url = local ?? stored
+  const name = draft.file?.name ?? draft.media?.file ?? ''
+  const img = draft.file ? draft.file.type.startsWith('image/') : isImage(name, draft.media?.form)
+  const pdf = draft.file ? draft.file.type === 'application/pdf' : isPdf(name, draft.media?.form)
+  return <span className="draft-thumb">{url && img ? <img src={url} alt="" /> : pdf ? '📄' : '📎'}</span>
+}
+
+export function EventMediaEditor({ value, onChange, defaultType }: { value: MediaDraft[]; onChange: (v: MediaDraft[]) => void; defaultType: string }) {
+  const [over, setOver] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const update = (key: string, patch: Partial<MediaDraft>) => onChange(value.map((d) => (d.key === key ? { ...d, ...patch } : d)))
+  const add = (list: FileList | null) => {
+    if (!list?.length) return
+    const added = [...list].map((f) => ({ key: `n${draftKey++}`, file: f, title: f.name.replace(/\.[^.]+$/, ''), type: defaultType }))
+    onChange([...value, ...added])
+  }
+  return (
+    <div className="event-media">
+      {value.map((d) => (
+        <div className={`draft-row ${d.removed ? 'removed' : ''}`} key={d.key}>
+          <DraftThumb draft={d} />
+          <DocTypeSelect value={d.type} onChange={(type) => update(d.key, { type })} />
+          <input value={d.title} placeholder="Titre (ex. acte n°412)" onChange={(e) => update(d.key, { title: e.target.value })} disabled={d.removed} />
+          {d.removed ? (
+            <button type="button" className="linklike small" onClick={() => update(d.key, { removed: false })}>
+              rétablir
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="iconbtn"
+              title="Retirer ce document"
+              onClick={() => (d.media ? update(d.key, { removed: true }) : onChange(value.filter((x) => x.key !== d.key)))}
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      ))}
+      <div
+        className={`dropzone small ${over ? 'over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault()
+          setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setOver(false)
+          add(e.dataTransfer.files)
+        }}
+        onClick={() => input.current?.click()}
+        role="button"
+        tabIndex={0}
+      >
+        📎 Glissez le scan de l’acte, une photo ou un PDF, ou <u>cliquez pour choisir</u>
+        <input ref={input} type="file" multiple accept="image/*,application/pdf" hidden onChange={(e) => add(e.target.files)} />
+      </div>
+    </div>
+  )
+}

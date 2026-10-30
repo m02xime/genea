@@ -1,0 +1,262 @@
+import { useEffect, useRef, useState } from 'react'
+import { Field, Modal } from '../components/forms'
+import { href } from '../router'
+import { useAuth } from './auth'
+import { cloudEnabled } from './supabase'
+import type { SyncStatus } from './sync'
+import { deleteTree, listTrees, renameTree, type TreeSummary } from './trees'
+
+// ——— Connexion ———
+
+export function LoginDialog({ onClose }: { onClose: () => void }) {
+  const { sendMagicLink } = useAuth()
+  const [email, setEmail] = useState('')
+  const [sent, setSent] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+
+  const send = async () => {
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError('Adresse e-mail invalide.')
+    setBusy(true)
+    setError(undefined)
+    try {
+      await sendMagicLink(email)
+      setSent(true)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title="Se connecter" onClose={onClose} onSubmit={sent || busy ? undefined : send} submitLabel="Recevoir le lien">
+      {sent ? (
+        <div className="login-sent">
+          <div className="login-icon">📬</div>
+          <p>
+            Un lien de connexion a été envoyé à <b>{email.trim()}</b>.
+          </p>
+          <p className="muted small">
+            Ouvrez-le <b>dans ce navigateur</b> : vous serez connecté et retrouverez vos arbres. Pensez à vérifier les indésirables.
+          </p>
+          <button type="button" className="linklike small" onClick={() => setSent(false)}>
+            Utiliser une autre adresse
+          </button>
+        </div>
+      ) : (
+        <>
+          <p className="muted small">Pas de mot de passe : vous recevez par e-mail un lien qui vous connecte. Le compte est créé à la première connexion.</p>
+          <Field label="Adresse e-mail">
+            <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="vous@exemple.fr" />
+          </Field>
+          {error && <p className="error small">{error}</p>}
+        </>
+      )}
+    </Modal>
+  )
+}
+
+// ——— Statut de synchronisation et menu du compte (barre du haut) ———
+
+const STATUS: Record<SyncStatus, { icon: string; text: string; title: string }> = {
+  local: { icon: '☁', text: 'Sauvegarder en ligne', title: 'Cet arbre n’est enregistré que dans ce navigateur' },
+  pending: { icon: '☁', text: 'Modifié…', title: 'Envoi en ligne dans un instant' },
+  saving: { icon: '⟳', text: 'Enregistrement…', title: 'Envoi en cours' },
+  saved: { icon: '☁', text: 'Enregistré', title: 'Toutes les modifications sont enregistrées dans votre compte' },
+  offline: { icon: '⚠', text: 'Hors ligne', title: 'Pas de connexion : les modifications seront envoyées au retour du réseau' },
+  error: { icon: '⚠', text: 'Erreur d’envoi', title: 'Nouvel essai automatique dans 30 secondes' },
+  conflict: { icon: '⚠', text: 'Conflit', title: 'Cet arbre a été modifié depuis un autre appareil' },
+}
+
+interface AccountProps {
+  status: SyncStatus
+  hasTree: boolean
+  onPublish: () => void
+  onConflict: () => void
+  onSignOut: () => void
+}
+
+export function AccountMenu({ status, hasTree, onPublish, onConflict, onSignOut }: AccountProps) {
+  const { user, loading } = useAuth()
+  const [login, setLogin] = useState(false)
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const close = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false)
+    window.addEventListener('mousedown', close)
+    return () => window.removeEventListener('mousedown', close)
+  }, [open])
+
+  if (!cloudEnabled || loading) return null
+  if (!user) {
+    return (
+      <>
+        <button className="btn small" onClick={() => setLogin(true)} title="Retrouver vos arbres sur tous vos appareils">
+          👤 Se connecter
+        </button>
+        {login && <LoginDialog onClose={() => setLogin(false)} />}
+      </>
+    )
+  }
+
+  const st = STATUS[status]
+  const action = status === 'local' && hasTree ? onPublish : status === 'conflict' ? onConflict : undefined
+  return (
+    <div className="account" ref={box}>
+      {hasTree && (
+        <button className={`sync sync-${status}`} onClick={action} disabled={!action} title={st.title}>
+          <span className={status === 'saving' ? 'spin' : ''}>{st.icon}</span> {st.text}
+        </button>
+      )}
+      <button className="avatar" onClick={() => setOpen(!open)} title={user.email}>
+        {(user.email ?? '?')[0].toUpperCase()}
+      </button>
+      {open && (
+        <div className="account-menu">
+          <div className="account-email">{user.email}</div>
+          <a href={href('arbres')} onClick={() => setOpen(false)}>
+            🌳 Mes arbres en ligne
+          </a>
+          <button onClick={() => (setOpen(false), onSignOut())}>↪ Se déconnecter</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ——— Conflit entre appareils ———
+
+export function ConflictDialog({ onReload, onOverwrite, onClose }: { onReload: () => void; onOverwrite: () => void; onClose: () => void }) {
+  return (
+    <Modal title="Arbre modifié sur un autre appareil" onClose={onClose}>
+      <p>Depuis votre dernier enregistrement, cet arbre a été modifié ailleurs (autre ordinateur, téléphone, autre onglet).</p>
+      <div className="export-box">
+        <button type="button" className="export-choice" onClick={onReload}>
+          <b>⬇ Charger la version en ligne</b>
+          <span>Les modifications faites ici depuis le dernier enregistrement seront perdues.</span>
+        </button>
+        <button type="button" className="export-choice" onClick={onOverwrite}>
+          <b>⬆ Garder la version de ce navigateur</b>
+          <span>Elle remplace la version en ligne ; les modifications faites sur l’autre appareil seront perdues.</span>
+        </button>
+      </div>
+      <p className="muted small">En cas de doute, exportez d’abord un .ged de sécurité (💾 Exporter).</p>
+    </Modal>
+  )
+}
+
+// ——— Nom de l'arbre à enregistrer ———
+
+export function PublishDialog({ defaultName, onPublish, onClose }: { defaultName: string; onPublish: (name: string) => Promise<void>; onClose: () => void }) {
+  const [name, setName] = useState(defaultName)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const save = async () => {
+    if (!name.trim()) return
+    setBusy(true)
+    try {
+      await onPublish(name.trim())
+      onClose()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal title="Sauvegarder l’arbre en ligne" onClose={onClose} onSubmit={busy ? undefined : save} submitLabel={busy ? 'Envoi…' : 'Sauvegarder'}>
+      <p className="muted small">L’arbre et ses médias seront enregistrés dans votre compte, puis synchronisés automatiquement à chaque modification.</p>
+      <Field label="Nom de l’arbre">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ex. Famille Martin" />
+      </Field>
+      {error && <p className="error small">{error}</p>}
+    </Modal>
+  )
+}
+
+// ——— Mes arbres ———
+
+const when = (iso: string) =>
+  new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
+
+interface TreesListProps {
+  currentId?: string
+  onOpen: (id: string) => Promise<void>
+  onRenamed?: (id: string, name: string) => void
+  onDeleted?: (id: string) => void
+}
+
+export function TreesList({ currentId, onOpen, onRenamed, onDeleted }: TreesListProps) {
+  const { user } = useAuth()
+  const [trees, setTrees] = useState<TreeSummary[] | null>(null)
+  const [error, setError] = useState<string>()
+  const [opening, setOpening] = useState<string>()
+
+  const refresh = () =>
+    listTrees()
+      .then(setTrees)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+  useEffect(() => {
+    if (user) refresh()
+  }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!user) return null
+  if (error) return <p className="error small">Impossible de charger vos arbres : {error}</p>
+  if (!trees) return <p className="muted small">Chargement de vos arbres…</p>
+  if (!trees.length) return <p className="muted small">Aucun arbre en ligne pour l’instant. Ouvrez un fichier ou créez un arbre, puis « Sauvegarder en ligne ».</p>
+
+  return (
+    <ul className="trees">
+      {trees.map((t) => (
+        <li key={t.id} className={t.id === currentId ? 'current' : ''}>
+          <button
+            className="tree-open"
+            disabled={!!opening}
+            onClick={async () => {
+              setOpening(t.id)
+              try {
+                await onOpen(t.id)
+              } catch (e) {
+                setError(e instanceof Error ? e.message : String(e))
+              } finally {
+                setOpening(undefined)
+              }
+            }}
+          >
+            <span className="tree-name">🌳 {t.name}</span>
+            <span className="muted small">
+              {t.person_count.toLocaleString('fr-FR')} personne{t.person_count > 1 ? 's' : ''} · modifié le {when(t.updated_at)}
+            </span>
+            {t.id === currentId && <span className="tree-badge">ouvert</span>}
+            {opening === t.id && <span className="tree-badge">ouverture…</span>}
+          </button>
+          <button
+            className="iconbtn"
+            title="Renommer"
+            onClick={async () => {
+              const name = window.prompt('Nouveau nom de l’arbre', t.name)?.trim()
+              if (!name || name === t.name) return
+              await renameTree(t.id, name).then(refresh, (e) => setError(String(e)))
+              onRenamed?.(t.id, name)
+            }}
+          >
+            ✎
+          </button>
+          <button
+            className="iconbtn"
+            title="Supprimer de votre compte"
+            onClick={async () => {
+              if (!window.confirm(`Supprimer définitivement « ${t.name} » de votre compte, avec ses médias en ligne ?\nCette action est irréversible.`)) return
+              await deleteTree(user.id, t.id).then(refresh, (e) => setError(String(e)))
+              onDeleted?.(t.id)
+            }}
+          >
+            🗑
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}

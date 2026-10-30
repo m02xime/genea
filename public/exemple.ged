@@ -1,0 +1,266 @@
+0 HEAD
+1 SOUR FILAE
+2 NAME Filae
+2 VERS 1.0
+1 DEST ANY
+1 DATE 29 OCT 2026
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+1 PLAC
+2 FORM Town, Area code, County, Region, Country, Subdivision
+1 FILE exemple.ged
+0 @I1@ INDI
+1 NAME Lucien Marcel /MARTIN/
+2 GIVN Lucien Marcel
+2 SURN MARTIN
+1 SEX M
+1 BIRT
+2 DATE 14 FEB 1921
+2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+2 SOUR @S1@
+3 PAGE Acte n°412
+1 OCCU Instituteur
+2 DATE 1945
+2 PLAC Villeurbanne, 69266, Rhône, Auvergne-Rhône-Alpes, France,
+1 _MILT
+2 DATE FROM 1939 TO 1940
+2 PLAC Sedan, 08409, Ardennes, Grand Est, France,
+2 NOTE Mobilisé au 3e régiment d'infanterie.
+1 DEAT
+2 DATE 3 JUN 1998
+2 PLAC Villeurbanne, 69266, Rhône, Auvergne-Rhône-Alpes, France,
+1 NOTE Lucien était passionné d'histoire locale. Il a tenu un journal pendant toute la gue
+2 CONC rre.
+2 CONT Ce journal a été retrouvé en 2005 dans le grenier familial.
+1 FAMC @F1@
+1 FAMS @F3@
+0 @I2@ INDI
+1 NAME Jeanne /DURAND/
+1 SEX F
+1 BIRT
+2 DATE ABT 1924
+2 PLAC Grenoble, 38185, Isère, Auvergne-Rhône-Alpes, France,
+1 OCCU Couturière
+1 DEAT
+2 DATE 22 NOV 2010
+2 PLAC Villeurbanne, 69266, Rhône, Auvergne-Rhône-Alpes, France,
+1 FAMC @F2@
+1 FAMS @F3@
+0 @I3@ INDI
+1 NAME Pierre /MARTIN/
+1 SEX M
+1 BIRT
+2 DATE 2 MAR 1890
+2 PLAC Saint-Étienne, 42218, Loire, Auvergne-Rhône-Alpes, France,
+1 OCCU Mineur
+1 OCCU Cordonnier
+1 DEAT
+2 DATE 11 JAN 1952
+2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+1 FAMC @F4@
+1 FAMS @F1@
+0 @I4@ INDI
+1 NAME Marie Louise /BERNARD/
+1 SEX F
+1 BIRT
+2 DATE 30 SEP 1894
+2 PLAC Montbrison, 42147, Loire, Auvergne-Rhône-Alpes, France,
+1 DEAT
+2 DATE BEF 1960
+1 FAMC @F5@
+1 FAMS @F1@
+0 @I5@ INDI
+1 NAME Henri /DURAND/
+1 SEX M
+1 BIRT
+2 DATE 1898
+2 PLAC Grenoble, 38185, Isère, Auvergne-Rhône-Alpes, France,
+1 OCCU Gantier
+1 DEAT
+2 DATE 1971
+1 FAMS @F2@
+0 @I6@ INDI
+1 NAME Antoinette /ROUX/
+1 SEX F
+1 BIRT
+2 DATE BET 1898 AND 1902
+2 PLAC Voiron, 38563, Isère, Auvergne-Rhône-Alpes, France,
+1 FAMS @F2@
+0 @I7@ INDI
+1 NAME Jean Baptiste /MARTIN/
+1 SEX M
+1 BIRT
+2 DATE @#DFRENCH R@ 18 BRUM 8
+2 PLAC Saint-Étienne, 42218, Loire, Auvergne-Rhône-Alpes, France,
+1 OCCU Passementier
+1 DEAT
+2 DATE 4 AUG 1871
+2 PLAC Saint-Étienne, 42218, Loire, Auvergne-Rhône-Alpes, France,
+1 FAMS @F6@
+0 @I8@ INDI
+1 NAME Claudine /FAURE/
+1 SEX F
+1 BIRT
+2 DATE @#DFRENCH R@ 3 GERM 11
+2 PLAC Firminy, 42095, Loire, Auvergne-Rhône-Alpes, France,
+1 DEAT
+2 DATE 1860
+1 FAMS @F6@
+0 @I9@ INDI
+1 NAME Joseph /MARTIN/
+1 SEX M
+1 BIRT
+2 DATE 7 JUL 1852
+2 PLAC Saint-Étienne, 42218, Loire, Auvergne-Rhône-Alpes, France,
+1 OCCU Mineur
+1 DEAT
+2 DATE 15 OCT 1906
+2 PLAC Saint-Étienne, 42218, Loire, Auvergne-Rhône-Alpes, France,
+2 CAUS Coup de grisou
+1 FAMC @F6@
+1 FAMS @F4@
+0 @I10@ INDI
+1 NAME Françoise /PEYRON/
+1 SEX F
+1 BIRT
+2 DATE 12 DEC 1858
+2 PLAC Roche-la-Molière, 42189, Loire, Auvergne-Rhône-Alpes, France,
+1 DEAT
+2 DATE 1931
+1 FAMS @F4@
+0 @I11@ INDI
+1 NAME Claude /BERNARD/
+1 SEX M
+1 BIRT
+2 DATE ABT 1860
+2 PLAC Montbrison, 42147, Loire, Auvergne-Rhône-Alpes, France,
+1 OCCU Cultivateur
+1 FAMS @F5@
+0 @I12@ INDI
+1 NAME Jeanne Marie /GRANGE/
+1 SEX F
+1 FAMS @F5@
+0 @I13@ INDI
+1 NAME Paul /MARTIN/
+1 SEX M
+1 BIRT
+2 DATE 9 AUG 1948
+2 PLAC Villeurbanne, 69266, Rhône, Auvergne-Rhône-Alpes, France,
+1 OCCU Ingénieur
+1 FAMC @F3@
+1 FAMS @F7@
+0 @I14@ INDI
+1 NAME Hélène /MARTIN/
+1 SEX F
+1 BIRT
+2 DATE 21 APR 1952
+2 PLAC Villeurbanne, 69266, Rhône, Auvergne-Rhône-Alpes, France,
+1 FAMC @F3@
+0 @I15@ INDI
+1 NAME Sophie /LEFÈVRE/
+1 SEX F
+1 BIRT
+2 DATE 1950
+2 PLAC Annecy, 74010, Haute-Savoie, Auvergne-Rhône-Alpes, France,
+1 FAMS @F7@
+0 @I16@ INDI
+1 NAME Thomas /MARTIN/
+1 SEX M
+1 BIRT
+2 DATE 1979
+2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+1 FAMC @F7@
+0 @I17@ INDI
+1 NAME Claire /MARTIN/
+1 SEX F
+1 BIRT
+2 DATE 1982
+2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+1 FAMC @F7@
+0 @I18@ INDI
+1 NAME Antoine /MARTIN/
+1 SEX M
+1 BIRT
+2 DATE 1918
+2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+1 DEAT
+2 DATE 1918
+1 FAMC @F1@
+0 @I19@ INDI
+1 NAME Marguerite /MARTIN/
+1 SEX F
+1 BIRT
+2 DATE 5 MAY 1925
+2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+1 FAMC @F1@
+1 FAMS @F8@
+0 @I20@ INDI
+1 NAME Louis /CHAPUIS/
+1 SEX M
+1 FAMS @F8@
+0 @F1@ FAM
+1 HUSB @I3@
+1 WIFE @I4@
+1 MARR
+2 DATE 19 APR 1916
+2 PLAC Montbrison, 42147, Loire, Auvergne-Rhône-Alpes, France,
+2 SOUR @S2@
+1 CHIL @I18@
+1 CHIL @I1@
+1 CHIL @I19@
+0 @F2@ FAM
+1 HUSB @I5@
+1 WIFE @I6@
+1 MARR
+2 DATE 1922
+2 PLAC Grenoble, 38185, Isère, Auvergne-Rhône-Alpes, France,
+1 CHIL @I2@
+0 @F3@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 MARR
+2 DATE 8 SEP 1946
+2 PLAC Grenoble, 38185, Isère, Auvergne-Rhône-Alpes, France,
+1 CHIL @I13@
+1 CHIL @I14@
+0 @F4@ FAM
+1 HUSB @I9@
+1 WIFE @I10@
+1 MARR
+2 DATE 2 FEB 1880
+2 PLAC Saint-Étienne, 42218, Loire, Auvergne-Rhône-Alpes, France,
+1 CHIL @I3@
+0 @F5@ FAM
+1 HUSB @I11@
+1 WIFE @I12@
+1 CHIL @I4@
+0 @F6@ FAM
+1 HUSB @I7@
+1 WIFE @I8@
+1 MARR
+2 DATE 1830
+2 PLAC Saint-Étienne, 42218, Loire, Auvergne-Rhône-Alpes, France,
+1 CHIL @I9@
+0 @F7@ FAM
+1 HUSB @I13@
+1 WIFE @I15@
+1 MARR
+2 DATE 1976
+2 PLAC Annecy, 74010, Haute-Savoie, Auvergne-Rhône-Alpes, France,
+1 CHIL @I16@
+1 CHIL @I17@
+0 @F8@ FAM
+1 HUSB @I20@
+1 WIFE @I19@
+1 MARR
+2 DATE 1950
+2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+0 @S1@ SOUR
+1 TITL État civil de Lyon — Naissances 1921
+1 AUTH Archives municipales de Lyon
+0 @S2@ SOUR
+1 TITL Registres paroissiaux et état civil de Montbrison
+1 AUTH Archives départementales de la Loire
+0 TRLR
