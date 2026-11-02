@@ -5,7 +5,7 @@ import type { Sex } from '../gedcom/model'
 interface Props {
   onFile: (name: string, buffer: ArrayBuffer) => void
   onNewTree: (first: NewPersonInput) => void
-  /** bloc « Mes arbres en ligne » ou invitation à se connecter */
+  /** bibliothèque « Mes arbres » et invitation à se connecter */
   cloud?: ReactNode
   loading: boolean
   error?: string

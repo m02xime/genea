@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Dashboard } from './components/Dashboard'
 import { ReimportDialog } from './components/ReimportDialog'
 import { AddPersonDialog } from './components/EditDialogs'
@@ -10,6 +10,7 @@ import { Pedigree } from './components/Pedigree'
 import { PersonPage } from './components/PersonPage'
 import { Sidebar } from './components/Sidebar'
 import { Welcome } from './components/Welcome'
+import { AddTreeButtons, TreeLibrary, type LibraryActions } from './components/TreeLibrary'
 import { DbContext, Empty } from './components/common'
 import { decodeGedcom } from './gedcom/decode'
 import { toGedcomDate } from './gedcom/dateInput'
@@ -18,13 +19,17 @@ import { buildDatabase, parentsOf, parseGedcom, type Database } from './gedcom/m
 import { makeNode, serializeAll } from './gedcom/parse'
 import { EditorContext, useEditorState } from './editor'
 import { isZip, readArchive } from './archive'
-import { resetMediaIndex, storeMedia } from './media'
+import { setMediaTree } from './media'
 import { go, href, useRoute } from './router'
-import { clearFile, clearMedia, getPref, loadFile, saveFile, setPref } from './storage'
+import {
+  deleteLocalTree, getLocalTree, getPref, listLocalTrees, migrateLegacy, newTreeId, putLocalTree, putMedia, renameLocalTree, setPref,
+  type StoredTree, type TreeInfo,
+} from './storage'
 import { useAuth } from './cloud/auth'
-import { AccountMenu, ConflictDialog, LoginDialog, PublishDialog, TreesList } from './cloud/CloudUI'
+import { AccountMenu, ConflictDialog, LoginDialog, PublishDialog } from './cloud/CloudUI'
 import { cloudEnabled } from './cloud/supabase'
-import { useCloudSync } from './cloud/sync'
+import { hashText, readBinding, useCloudSync, writeBinding } from './cloud/sync'
+import { getTree as getCloudTree, renameTree as renameCloudTree } from './cloud/trees'
 
 const PERSON_VIEWS = ['fiche', 'arbre', 'descendance']
 
@@ -44,18 +49,22 @@ type Theme = 'light' | 'dark' | 'auto'
 export function App() {
   const [db, setDb] = useState<Database | null>(null)
   const [meta, setMeta] = useState({ name: '', encoding: '' })
+  /** arbre ouvert dans la bibliothèque locale */
+  const [tree, setTree] = useState<TreeInfo | null>(null)
+  const [library, setLibrary] = useState<TreeInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string>()
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
   const [theme, setTheme] = useState<Theme>(() => (getPref('theme') as Theme) || 'auto')
-  const [lastPerson, setLastPerson] = useState(() => getPref('last') ?? undefined)
+  const [lastPerson, setLastPerson] = useState<string>()
   const [adding, setAdding] = useState(false)
   const [exportChoice, setExportChoice] = useState<number | null>(null)
   const [publishing, setPublishing] = useState(false)
   const [conflictOpen, setConflictOpen] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const [fileMenu, setFileMenu] = useState(false)
+  const [treeMenu, setTreeMenu] = useState(false)
   /** mise à jour de l'arbre ouvert depuis un fichier (null : fenêtre fermée) */
   const [reimport, setReimport] = useState<{ file?: File } | null>(null)
   const { user, loading: authLoading, signOut, linkError } = useAuth()
@@ -64,7 +73,9 @@ export function App() {
     if (linkError) setLoginOpen(true)
   }, [linkError])
   const route = useRoute()
-  const { editor, toasts, dismiss, reset } = useEditorState(db, setDb, meta.name)
+  const { editor, toasts, dismiss, reset } = useEditorState(db, setDb, meta.name, tree?.id ?? null)
+  const treeRef = useRef(tree)
+  treeRef.current = tree
 
   // Export : on propose le .zip seulement si des médias sont stockés dans le navigateur
   const startExport = async () => {
@@ -73,10 +84,7 @@ export function App() {
     else editor.exportFile('ged')
   }
 
-  const confirmLoseChanges = () =>
-    !editor.dirty ||
-    (sync.binding && sync.status === 'saved') ||
-    window.confirm('Vos modifications n’ont pas été exportées en fichier .ged.\nElles seront perdues. Continuer ?')
+  const refreshLibrary = useCallback(() => listLocalTrees().then(setLibrary), [])
 
   const load = useCallback((name: string, text: string, encoding: string) => {
     const parsed = parseGedcom(text)
@@ -87,126 +95,178 @@ export function App() {
     return parsed
   }, [])
 
-  // Ouvre un arbre du compte : il remplace l'arbre affiché, ses médias seront téléchargés à la demande
-  const openText = useCallback(
-    async (name: string, text: string) => {
-      await clearMedia()
-      resetMediaIndex()
-      const parsed = load(name, text, 'UTF-8')
-      await saveFile({ name, text, encoding: 'UTF-8', savedAt: Date.now() })
-      reset()
-      const last = getPref('last')
-      if (!last || !parsed.persons.has(last)) {
-        setPref('last', null)
-        setLastPerson(undefined)
-      }
-      go('accueil')
+  /** Ouvre un arbre de la bibliothèque (historique vidé ; ses médias, sa dernière personne consultée). */
+  const activate = useCallback(
+    async (rec: StoredTree, landing?: [string, string?]) => {
+      setMediaTree(rec.id)
+      const parsed = load(rec.name, rec.text, rec.encoding)
+      const { text: _text, ...info } = rec
+      setTree(info)
+      setPref('tree', rec.id)
+      reset(getPref(`dirty:${rec.id}`) === '1')
+      const last = getPref(`last:${rec.id}`)
+      setLastPerson(last && parsed.persons.has(last) ? last : undefined)
+      setTreeMenu(false)
+      refreshLibrary()
+      if (landing) go(...landing)
     },
-    [load, reset],
+    [load, reset, refreshLibrary],
   )
-  const sync = useCloudSync({ db, user, openText, toast: editor.toast })
 
-  const openCloudTree = async (id: string) => {
-    if (sync.binding?.treeId === id && db) return go('accueil')
-    if (!confirmLoseChanges()) return
-    await sync.openRemote(id)
-  }
+  // Version en ligne plus récente (ou conflit résolu en sa faveur) : remplace le contenu de l'arbre ouvert
+  const replaceText = useCallback(
+    async (text: string) => {
+      const t = treeRef.current
+      if (!t) return
+      const rec = await getLocalTree(t.id)
+      if (!rec) return
+      const next = { ...rec, text, savedAt: Date.now(), persons: parseGedcom(text).persons.size }
+      await putLocalTree(next)
+      await activate(next)
+    },
+    [activate],
+  )
+  const sync = useCloudSync({ db, user, treeId: tree?.id ?? null, replaceText, toast: editor.toast })
 
-  const handleSignOut = async () => {
-    if ((sync.status === 'pending' || sync.status === 'saving') && !window.confirm('Un enregistrement est en cours. Se déconnecter quand même ?')) return
-    sync.unbind()
-    await signOut()
-    // Sur un ordinateur partagé, l'arbre du compte ne doit pas rester dans le navigateur
-    reset()
-    await clearFile()
-    await clearMedia()
-    resetMediaIndex()
-    setPref('last', null)
-    setLastPerson(undefined)
-    setDb(null)
-    window.location.hash = ''
-  }
-
-  // Recharge le dernier fichier ouvert
+  // Au démarrage : reprise de l'ancienne version (un seul arbre), puis réouverture du dernier arbre
   useEffect(() => {
-    loadFile()
-      .then((f) => {
-        if (f) load(f.name, f.text, f.encoding)
-      })
+    ;(async () => {
+      await migrateLegacy()
+      const list = await listLocalTrees()
+      setLibrary(list)
+      const id = getPref('tree')
+      const rec = (id && (await getLocalTree(id))) || (list[0] && (await getLocalTree(list[0].id)))
+      if (rec) await activate(rec)
+    })()
       .catch(() => undefined)
       .finally(() => setLoading(false))
-  }, [load])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onFile = async (name: string, buffer: ArrayBuffer) => {
-    if (!confirmLoseChanges()) return
+  /** Ajoute un arbre à la bibliothèque à partir d'un fichier .ged / .zip, puis l'ouvre. */
+  const addTreeFromFile = async (fileName: string, buffer: ArrayBuffer) => {
     setLoading(true)
     setError(undefined)
     // laisse le navigateur afficher « Lecture… » avant le travail bloquant
     await new Promise((r) => setTimeout(r, 20))
     try {
-      // Archive .zip : fichier GEDCOM + photos et documents
       let gedBuffer = buffer
       let media: { path: string; blob: Blob }[] = []
       if (isZip(buffer)) {
         const archive = readArchive(buffer)
         gedBuffer = archive.ged
-        name = archive.gedName
+        fileName = archive.gedName
         media = archive.media
       }
       const { text, encoding } = decodeGedcom(gedBuffer)
-      // Les médias de l'arbre précédent ne servent plus
-      await clearMedia()
-      resetMediaIndex()
-      for (const m of media) await storeMedia(m.path, m.blob)
-      const parsed = load(name, text, encoding)
-      await saveFile({ name, text, encoding, savedAt: Date.now() })
-      reset()
-      sync.unbind()
-      const last = getPref('last')
-      if (!last || !parsed.persons.has(last)) {
-        setPref('last', null)
-        setLastPerson(undefined)
-      }
-      go('accueil')
+      const persons = parseGedcom(text).persons.size
+      if (!persons) throw new Error('Aucun individu trouvé : est-ce bien un fichier GEDCOM ?')
+      const rec: StoredTree = { id: newTreeId(), name: fileName.replace(/\.(ged|gedcom|zip)$/i, ''), text, encoding, savedAt: Date.now(), persons }
+      // Médias rangés directement sous le nouvel arbre (sans passer par la synchro de l'arbre précédent)
+      for (const m of media) await putMedia(rec.id, m.path, m.blob)
+      await putLocalTree(rec)
+      await activate(rec, ['accueil'])
       if (media.length) editor.toast(`${media.length} média${media.length > 1 ? 's' : ''} importé${media.length > 1 ? 's' : ''} depuis l’archive`)
+      // Connecté : on propose de le sauvegarder aussi dans le compte
+      if (user) setPublishing(true)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+      editor.toast(e instanceof Error ? e.message : String(e), { error: true })
     } finally {
       setLoading(false)
     }
   }
+  const addTreeFile = async (file: File) => addTreeFromFile(file.name, await file.arrayBuffer())
 
   // Nouvel arbre à partir d'une première personne
   const newTree = async (input: NewPersonInput) => {
-    if (!confirmLoseChanges()) return
     const roots = [freshHeader(), makeNode(0, 'TRLR')]
-    const id = createPerson(buildDatabase(roots), {
+    const personId = createPerson(buildDatabase(roots), {
       ...input,
       birthDate: toGedcomDate(input.birthDate ?? '').gedcom,
       deathDate: toGedcomDate(input.deathDate ?? '').gedcom,
     })
-    const name = 'mon-arbre.ged'
-    const text = serializeAll(roots)
-    await clearMedia()
-    resetMediaIndex()
-    load(name, text, 'UTF-8')
-    await saveFile({ name, text, encoding: 'UTF-8', savedAt: Date.now() })
-    reset(true)
-    sync.unbind()
-    go('fiche', id)
+    const name = [input.given, input.surname].filter((x) => x.trim()).join(' ') || 'Mon arbre'
+    const rec: StoredTree = { id: newTreeId(), name: `Arbre de ${name}`, text: serializeAll(roots), encoding: 'UTF-8', savedAt: Date.now(), persons: 1 }
+    await putLocalTree(rec)
+    setPref(`dirty:${rec.id}`, '1')
+    await activate(rec, ['fiche', personId])
   }
 
-  const closeFile = async () => {
-    if (!confirmLoseChanges()) return
-    reset()
-    sync.unbind()
-    await clearFile()
-    await clearMedia()
-    resetMediaIndex()
-    setPref('last', null)
-    setLastPerson(undefined)
+  const openLocalTree = async (localId: string) => {
+    if (localId === treeRef.current?.id && db) return go('accueil')
+    const rec = await getLocalTree(localId)
+    if (rec) await activate(rec, ['accueil'])
+  }
+
+  // Arbre du compte : ouvert depuis sa copie locale si elle existe, sinon téléchargé dans la bibliothèque
+  const openCloudTree = async (cloudId: string) => {
+    const local = (await listLocalTrees()).find((t) => readBinding(t.id)?.treeId === cloudId)
+    if (local) return openLocalTree(local.id)
+    const t = await getCloudTree(cloudId)
+    const rec: StoredTree = { id: newTreeId(), name: t.name, text: t.gedcom, encoding: 'UTF-8', savedAt: Date.now(), persons: t.person_count }
+    await putLocalTree(rec)
+    writeBinding(rec.id, { treeId: t.id, name: t.name, version: t.version, syncedHash: hashText(t.gedcom) })
+    await activate(rec, ['accueil'])
+  }
+
+  const renameLocal = async (localId: string, name: string) => {
+    await renameLocalTree(localId, name)
+    const b = readBinding(localId)
+    if (b) {
+      await renameCloudTree(b.treeId, name).catch(() => undefined)
+      if (localId === treeRef.current?.id) sync.rename(name)
+      else writeBinding(localId, { ...b, name })
+    }
+    if (localId === treeRef.current?.id) {
+      setTree((t) => (t ? { ...t, name } : t))
+      setMeta((m) => ({ ...m, name }))
+    }
+    refreshLibrary()
+  }
+
+  /** Ferme l'arbre ouvert (il reste dans la bibliothèque) et revient à la liste des arbres. */
+  const closeTree = () => {
     setDb(null)
+    setTree(null)
+    setPref('tree', null)
+    setMediaTree('')
+    refreshLibrary()
     window.location.hash = ''
+  }
+
+  const removeLocal = async (localId: string) => {
+    if (localId === treeRef.current?.id) closeTree()
+    await deleteLocalTree(localId)
+    refreshLibrary()
+  }
+
+  const libraryActions: LibraryActions = {
+    openLocal: openLocalTree,
+    openCloud: openCloudTree,
+    addFile: addTreeFile,
+    newTree,
+    renameLocal,
+    removeLocal,
+    cloudDeleted: (cloudId) => {
+      for (const t of library) {
+        if (readBinding(t.id)?.treeId !== cloudId) continue
+        if (t.id === treeRef.current?.id) sync.unbind()
+        else writeBinding(t.id, null)
+      }
+      refreshLibrary()
+    },
+  }
+
+  const handleSignOut = async () => {
+    if ((sync.status === 'pending' || sync.status === 'saving') && !window.confirm('Un enregistrement est en cours. Se déconnecter quand même ?')) return
+    // Sur un ordinateur partagé, les arbres du compte ne doivent pas rester dans le navigateur ;
+    // les arbres jamais sauvegardés en ligne restent, eux, sur l'appareil
+    const bound = library.filter((t) => readBinding(t.id))
+    if (bound.length && !window.confirm(`Les ${bound.length} arbre(s) de votre compte seront retirés de cet appareil (ils restent en ligne). Continuer ?`)) return
+    await signOut()
+    if (bound.some((t) => t.id === treeRef.current?.id)) closeTree()
+    for (const t of bound) await deleteLocalTree(t.id)
+    refreshLibrary()
   }
 
   useEffect(() => {
@@ -217,11 +277,11 @@ export function App() {
   // Mémorise la dernière personne consultée
   const currentId = PERSON_VIEWS.includes(route.view) ? route.arg ?? lastPerson : undefined
   useEffect(() => {
-    if (db && route.arg && PERSON_VIEWS.includes(route.view) && db.persons.has(route.arg)) {
-      setPref('last', route.arg)
+    if (db && tree && route.arg && PERSON_VIEWS.includes(route.view) && db.persons.has(route.arg)) {
+      setPref(`last:${tree.id}`, route.arg)
       setLastPerson(route.arg)
     }
-  }, [db, route])
+  }, [db, route, tree])
 
   useEffect(() => {
     const p = currentId && db?.persons.get(currentId)
@@ -300,23 +360,26 @@ export function App() {
           <div className="loading center">Chargement…</div>
         ) : (
           <Welcome
-            onFile={onFile}
+            onFile={addTreeFromFile}
             onNewTree={newTree}
             loading={loading}
             error={error}
             cloud={
-              cloudEnabled && !authLoading ? (
-                user ? (
+              <>
+                {(library.length > 0 || user) && (
                   <section className="welcome-cloud">
                     <div className="welcome-cloud-head">
-                      <h2>Mes arbres en ligne</h2>
-                      <button className="linklike small" onClick={handleSignOut}>
-                        {user.email} · se déconnecter
-                      </button>
+                      <h2>Mes arbres</h2>
+                      {user && (
+                        <button className="linklike small" onClick={handleSignOut}>
+                          {user.email} · se déconnecter
+                        </button>
+                      )}
                     </div>
-                    <TreesList onOpen={openCloudTree} />
+                    <TreeLibrary local={library} actions={libraryActions} />
                   </section>
-                ) : (
+                )}
+                {cloudEnabled && !authLoading && !user && (
                   <p className="welcome-cloud muted">
                     Vous avez un compte ?{' '}
                     <button className="linklike" onClick={() => setLoginOpen(true)}>
@@ -324,8 +387,8 @@ export function App() {
                     </button>{' '}
                     pour retrouver vos arbres sur tous vos appareils.
                   </p>
-                )
-              ) : null
+                )}
+              </>
             }
           />
         )}
@@ -354,27 +417,19 @@ export function App() {
       page = (
         <div className="index-page">
           <div className="toolbar">
-            <h1>Mes arbres en ligne</h1>
+            <h1>Mes arbres</h1>
             {user && sync.status === 'local' && (
-              <button className="btn primary" onClick={() => setPublishing(true)}>
-                ☁ Sauvegarder l’arbre actuel en ligne
+              <button className="btn" onClick={() => setPublishing(true)}>
+                ☁ Sauvegarder l’arbre ouvert en ligne
+              </button>
+            )}
+            {cloudEnabled && !user && (
+              <button className="btn" onClick={() => setLoginOpen(true)}>
+                👤 Se connecter pour retrouver les arbres du compte
               </button>
             )}
           </div>
-          {user ? (
-            <TreesList
-              currentId={sync.binding?.treeId}
-              onOpen={openCloudTree}
-              onRenamed={(id, name) => id === sync.binding?.treeId && sync.rename(name)}
-              onDeleted={(id) => id === sync.binding?.treeId && sync.unbind()}
-            />
-          ) : (
-            <Empty>
-              <button className="btn primary" onClick={() => setLoginOpen(true)}>
-                Se connecter
-              </button>
-            </Empty>
-          )}
+          <TreeLibrary local={library} currentLocalId={tree?.id} actions={libraryActions} />
         </div>
       )
       break
@@ -391,6 +446,28 @@ export function App() {
           <a className="brand" href={href('accueil')}>
             🌳 <span>Généa</span>
           </a>
+          <div className="treeswitch">
+            <button className="treeswitch-btn" onClick={() => setTreeMenu(!treeMenu)} title="Changer d’arbre">
+              <span className="treeswitch-name">{tree?.name ?? meta.name}</span> ▾
+            </button>
+            {treeMenu && (
+              <div className="account-menu treeswitch-menu" onMouseLeave={() => setTreeMenu(false)}>
+                <div className="account-email">Arbres sur cet appareil</div>
+                {library.map((t) => (
+                  <button key={t.id} className={t.id === tree?.id ? 'on' : ''} onClick={() => openLocalTree(t.id)}>
+                    {t.id === tree?.id ? '✓' : '🌳'} {t.name} <span className="muted small">· {t.persons.toLocaleString('fr-FR')}</span>
+                    {readBinding(t.id) && <span className="muted small"> ☁</span>}
+                  </button>
+                ))}
+                <a href={href('arbres')} onClick={() => setTreeMenu(false)}>
+                  🗂 Tous mes arbres{user ? ' (dont ceux du compte)' : ''}…
+                </a>
+                <div className="treeswitch-add">
+                  <AddTreeButtons actions={libraryActions} compact />
+                </div>
+              </div>
+            )}
+          </div>
           <nav className="tabs">
             {TABS.map(([v, label]) => (
               <a
@@ -433,20 +510,18 @@ export function App() {
             ⌨
           </button>
           <div className="filemenu">
-            <button className="iconbtn" onClick={() => setFileMenu(!fileMenu)} title="Fichier : mettre à jour, ouvrir un autre arbre">
+            <button className="iconbtn" onClick={() => setFileMenu(!fileMenu)} title="Fichier : mettre à jour, exporter, fermer l’arbre">
               📂
             </button>
             {fileMenu && (
               <div className="account-menu" onMouseLeave={() => setFileMenu(false)}>
-                <div className="account-email">{sync.binding?.name ?? meta.name}</div>
+                <div className="account-email">{tree?.name ?? meta.name}</div>
                 <button onClick={() => (setFileMenu(false), setReimport({}))}>⟳ Mettre à jour depuis un fichier…</button>
                 <button onClick={() => (setFileMenu(false), startExport())}>💾 Exporter</button>
-                {user && (
-                  <a href={href('arbres')} onClick={() => setFileMenu(false)}>
-                    🌳 Mes arbres en ligne
-                  </a>
-                )}
-                <button onClick={() => (setFileMenu(false), closeFile())}>📂 Fermer et ouvrir un autre fichier</button>
+                <a href={href('arbres')} onClick={() => setFileMenu(false)}>
+                  🗂 Mes arbres
+                </a>
+                <button onClick={() => (setFileMenu(false), closeTree())}>📂 Fermer l’arbre</button>
               </div>
             )}
           </div>
@@ -456,11 +531,20 @@ export function App() {
           <main className="main">{page}</main>
         </div>
         {palette && <Palette onClose={() => setPalette(false)} />}
-        {reimport && <ReimportDialog initialFile={reimport.file} onClose={() => setReimport(null)} />}
+        {reimport && (
+          <ReimportDialog
+            initialFile={reimport.file}
+            onAddAsNew={(f) => {
+              setReimport(null)
+              addTreeFile(f)
+            }}
+            onClose={() => setReimport(null)}
+          />
+        )}
         {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} />}
         {publishing && (
           <PublishDialog
-            defaultName={meta.name.replace(/\.(ged|gedcom|zip)$/i, '')}
+            defaultName={(tree?.name ?? meta.name).replace(/\.(ged|gedcom|zip)$/i, '')}
             onPublish={async (name) => {
               await sync.publish(name)
               editor.toast(`« ${name} » est enregistré dans votre compte`)

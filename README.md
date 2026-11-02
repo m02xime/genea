@@ -17,7 +17,9 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 
 ## Fonctionnalités
 
-- Glisser-déposer du `.ged` ; le dernier fichier est conservé (IndexedDB) et rouvert automatiquement.
+- **Plusieurs arbres** : bibliothèque locale (IndexedDB), chacun avec ses médias, son historique et sa dernière personne consultée ;
+  sélecteur d'arbre dans la barre du haut, page « Mes arbres » réunissant les arbres de l'appareil et ceux du compte.
+  Ajout depuis un `.ged` / `.zip` ou à partir de zéro ; le dernier arbre ouvert est rouvert automatiquement.
 - Mise à jour depuis une nouvelle version du fichier (menu 📂, bouton de l'accueil ou dépôt du `.ged` / `.zip` sur l'app) :
   comparatif des personnes ajoutées / disparues, l'arbre garde son lien avec le compte en ligne, annulable avec `Ctrl+Z`.
 - Encodages : UTF-8, UTF-16, ANSI/Windows-1252, ANSEL (détection automatique, y compris les fichiers mal étiquetés).

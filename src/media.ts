@@ -1,7 +1,7 @@
 // Résolution des médias : URL distante, ou fichier local conservé dans IndexedDB.
 
 import { useEffect, useState } from 'react'
-import { getMedia, listMediaKeys, putMedia } from './storage'
+import { getMedia, listMediaPaths, putMedia } from './storage'
 
 const IMAGE_EXT = /\.(jpe?g|png|gif|webp|bmp|avif|svg)(\?|#|$)/i
 const IMAGE_FORM = /^(jpe?g|png|gif|webp|bmp|avif|svg|image\/.*)$/i
@@ -13,14 +13,23 @@ export const baseName = (file: string) => file.split(/[\\/]/).pop() ?? file
 
 const normalizePath = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()
 
-// Index des chemins disponibles localement (chargé une fois, mis à jour à chaque ajout)
+// Arbre ouvert : chaque arbre de la bibliothèque a ses propres médias
+let tree = ''
+// Index des chemins disponibles localement pour cet arbre (chargé une fois, mis à jour à chaque ajout)
 let keys: Promise<string[]> | null = null
 const urls = new Map<string, string>()
 const listeners = new Set<() => void>()
 
 function allKeys() {
-  keys ??= listMediaKeys()
+  keys ??= tree ? listMediaPaths(tree) : Promise.resolve([])
   return keys
+}
+
+/** Change l'arbre dont on affiche les médias. */
+export function setMediaTree(id: string) {
+  if (id === tree) return
+  tree = id
+  resetMediaIndex()
 }
 
 /** Trouve le fichier local correspondant à un FILE GEDCOM : chemin exact, chemin normalisé, puis nom de fichier. */
@@ -50,7 +59,8 @@ export function setRemoteMedia(r: RemoteMedia | null) {
 }
 
 async function cacheLocally(path: string, blob: Blob) {
-  await putMedia(path, blob)
+  if (!tree) return
+  await putMedia(tree, path, blob)
   const list = await allKeys()
   if (!list.includes(path)) list.push(path)
 }
@@ -73,7 +83,7 @@ export function resetMediaIndex() {
 export async function mediaBlob(file: string): Promise<Blob | undefined> {
   if (isRemote(file)) return undefined
   const key = await findKey(file)
-  if (key) return getMedia(key)
+  if (key) return getMedia(tree, key)
   // Absent de ce navigateur : téléchargé depuis le stockage en ligne puis gardé en cache
   const blob = await remote?.download(file).catch(() => undefined)
   if (blob) await cacheLocally(file, blob)

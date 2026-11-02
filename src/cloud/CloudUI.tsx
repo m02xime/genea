@@ -5,7 +5,6 @@ import { getPref, setPref } from '../storage'
 import { useAuth } from './auth'
 import { cloudEnabled } from './supabase'
 import type { SyncStatus } from './sync'
-import { deleteTree, listTrees, renameTree, type TreeSummary } from './trees'
 
 // ——— Connexion ———
 
@@ -196,7 +195,7 @@ export function AccountMenu({ status, hasTree, onPublish, onConflict, onSignOut 
         <div className="account-menu">
           <div className="account-email">{user.email}</div>
           <a href={href('arbres')} onClick={() => setOpen(false)}>
-            🌳 Mes arbres en ligne
+            🗂 Mes arbres
           </a>
           <button onClick={() => (setOpen(false), onSignOut())}>↪ Se déconnecter</button>
         </div>
@@ -251,90 +250,5 @@ export function PublishDialog({ defaultName, onPublish, onClose }: { defaultName
       </Field>
       {error && <p className="error small">{error}</p>}
     </Modal>
-  )
-}
-
-// ——— Mes arbres ———
-
-const when = (iso: string) =>
-  new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
-
-interface TreesListProps {
-  currentId?: string
-  onOpen: (id: string) => Promise<void>
-  onRenamed?: (id: string, name: string) => void
-  onDeleted?: (id: string) => void
-}
-
-export function TreesList({ currentId, onOpen, onRenamed, onDeleted }: TreesListProps) {
-  const { user } = useAuth()
-  const [trees, setTrees] = useState<TreeSummary[] | null>(null)
-  const [error, setError] = useState<string>()
-  const [opening, setOpening] = useState<string>()
-
-  const refresh = () =>
-    listTrees()
-      .then(setTrees)
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-  useEffect(() => {
-    if (user) refresh()
-  }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  if (!user) return null
-  if (error) return <p className="error small">Impossible de charger vos arbres : {error}</p>
-  if (!trees) return <p className="muted small">Chargement de vos arbres…</p>
-  if (!trees.length) return <p className="muted small">Aucun arbre en ligne pour l’instant. Ouvrez un fichier ou créez un arbre, puis « Sauvegarder en ligne ».</p>
-
-  return (
-    <ul className="trees">
-      {trees.map((t) => (
-        <li key={t.id} className={t.id === currentId ? 'current' : ''}>
-          <button
-            className="tree-open"
-            disabled={!!opening}
-            onClick={async () => {
-              setOpening(t.id)
-              try {
-                await onOpen(t.id)
-              } catch (e) {
-                setError(e instanceof Error ? e.message : String(e))
-              } finally {
-                setOpening(undefined)
-              }
-            }}
-          >
-            <span className="tree-name">🌳 {t.name}</span>
-            <span className="muted small">
-              {t.person_count.toLocaleString('fr-FR')} personne{t.person_count > 1 ? 's' : ''} · modifié le {when(t.updated_at)}
-            </span>
-            {t.id === currentId && <span className="tree-badge">ouvert</span>}
-            {opening === t.id && <span className="tree-badge">ouverture…</span>}
-          </button>
-          <button
-            className="iconbtn"
-            title="Renommer"
-            onClick={async () => {
-              const name = window.prompt('Nouveau nom de l’arbre', t.name)?.trim()
-              if (!name || name === t.name) return
-              await renameTree(t.id, name).then(refresh, (e) => setError(String(e)))
-              onRenamed?.(t.id, name)
-            }}
-          >
-            ✎
-          </button>
-          <button
-            className="iconbtn"
-            title="Supprimer de votre compte"
-            onClick={async () => {
-              if (!window.confirm(`Supprimer définitivement « ${t.name} » de votre compte, avec ses médias en ligne ?\nCette action est irréversible.`)) return
-              await deleteTree(user.id, t.id).then(refresh, (e) => setError(String(e)))
-              onDeleted?.(t.id)
-            }}
-          >
-            🗑
-          </button>
-        </li>
-      ))}
-    </ul>
   )
 }
