@@ -1,26 +1,32 @@
-// Conserve le dernier fichier ouvert et ses médias dans IndexedDB (localStorage est trop petit pour un GEDCOM).
+// Bibliothèque locale (IndexedDB) : plusieurs arbres, chacun avec ses médias.
+// localStorage est trop petit pour un GEDCOM ; il ne sert qu'aux préférences.
 
 const DB_NAME = 'genea'
-const FILES = 'files'
+const LEGACY_FILES = 'files' // version 1 : un seul arbre, clé « current »
+const TREES = 'trees'
 const MEDIA = 'media'
 
-export interface StoredFile {
+export interface StoredTree {
+  id: string
   name: string
   text: string
   encoding: string
   savedAt: number
+  persons: number
 }
+export type TreeInfo = Omit<StoredTree, 'text'>
 
 // Une seule connexion partagée ; fermée si un autre onglet doit mettre la base à jour
 let connection: Promise<IDBDatabase> | null = null
 
 function open(): Promise<IDBDatabase> {
   connection ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 2)
+    const req = indexedDB.open(DB_NAME, 3)
     req.onupgradeneeded = () => {
       const db = req.result
-      if (!db.objectStoreNames.contains(FILES)) db.createObjectStore(FILES)
+      if (!db.objectStoreNames.contains(LEGACY_FILES)) db.createObjectStore(LEGACY_FILES)
       if (!db.objectStoreNames.contains(MEDIA)) db.createObjectStore(MEDIA)
+      if (!db.objectStoreNames.contains(TREES)) db.createObjectStore(TREES, { keyPath: 'id' })
     }
     req.onsuccess = () => {
       const db = req.result
@@ -47,15 +53,97 @@ async function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectS
   })
 }
 
-export const saveFile = (f: StoredFile) => tx(FILES, 'readwrite', (s) => s.put(f, 'current')).catch(() => undefined)
-export const loadFile = () => tx<StoredFile | undefined>(FILES, 'readonly', (s) => s.get('current')).catch(() => undefined)
-export const clearFile = () => tx(FILES, 'readwrite', (s) => s.delete('current')).catch(() => undefined)
+export const newTreeId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
-// Fichiers médias, indexés par leur chemin tel qu'écrit dans le GEDCOM (FILE)
-export const putMedia = (path: string, blob: Blob) => tx(MEDIA, 'readwrite', (s) => s.put(blob, path))
-export const getMedia = (path: string) => tx<Blob | undefined>(MEDIA, 'readonly', (s) => s.get(path)).catch(() => undefined)
-export const listMediaKeys = () => tx<IDBValidKey[]>(MEDIA, 'readonly', (s) => s.getAllKeys()).then((k) => k.map(String)).catch(() => [] as string[])
-export const clearMedia = () => tx(MEDIA, 'readwrite', (s) => s.clear()).catch(() => undefined)
+// ——— Arbres ———
+
+export async function listLocalTrees(): Promise<TreeInfo[]> {
+  const all = await tx<StoredTree[]>(TREES, 'readonly', (s) => s.getAll()).catch(() => [] as StoredTree[])
+  return all.map(({ text: _text, ...info }) => info).sort((a, b) => b.savedAt - a.savedAt)
+}
+
+export const getLocalTree = (id: string) => tx<StoredTree | undefined>(TREES, 'readonly', (s) => s.get(id)).catch(() => undefined)
+
+export const putLocalTree = (t: StoredTree) => tx(TREES, 'readwrite', (s) => s.put(t))
+
+/** Met à jour le texte d'un arbre existant (sauvegarde automatique après chaque modification). */
+export async function saveTreeText(id: string, text: string, persons: number) {
+  const t = await getLocalTree(id)
+  if (t) await putLocalTree({ ...t, text, persons, savedAt: Date.now() })
+}
+
+export async function renameLocalTree(id: string, name: string) {
+  const t = await getLocalTree(id)
+  if (t) await putLocalTree({ ...t, name })
+}
+
+export async function deleteLocalTree(id: string) {
+  await tx(TREES, 'readwrite', (s) => s.delete(id))
+  await clearMedia(id)
+  for (const k of ['last', 'dirty', 'cloud']) setPref(`${k}:${id}`, null)
+}
+
+// ——— Médias : clé « <id arbre>::<chemin GEDCOM> » ———
+
+const mediaKey = (treeId: string, path: string) => `${treeId}::${path}`
+const treeRange = (treeId: string) => IDBKeyRange.bound(`${treeId}::`, `${treeId}::￿`)
+
+export const putMedia = (treeId: string, path: string, blob: Blob) => tx(MEDIA, 'readwrite', (s) => s.put(blob, mediaKey(treeId, path)))
+export const getMedia = (treeId: string, path: string) =>
+  tx<Blob | undefined>(MEDIA, 'readonly', (s) => s.get(mediaKey(treeId, path))).catch(() => undefined)
+
+/** Chemins des médias d'un arbre (sans le préfixe). */
+export const listMediaPaths = (treeId: string) =>
+  tx<IDBValidKey[]>(MEDIA, 'readonly', (s) => s.getAllKeys(treeRange(treeId)))
+    .then((keys) => keys.map((k) => String(k).slice(treeId.length + 2)))
+    .catch(() => [] as string[])
+
+export const clearMedia = (treeId: string) => tx(MEDIA, 'readwrite', (s) => s.delete(treeRange(treeId))).catch(() => undefined)
+
+// ——— Reprise de la version précédente (un seul arbre, médias sans préfixe) ———
+
+let migrated: Promise<void> | null = null
+export function migrateLegacy(): Promise<void> {
+  migrated ??= (async () => {
+    const legacy = await tx<{ name: string; text: string; encoding: string; savedAt: number } | undefined>(LEGACY_FILES, 'readonly', (s) =>
+      s.get('current'),
+    ).catch(() => undefined)
+    if (!legacy) return
+    const id = newTreeId()
+    const persons = (legacy.text.match(/^0 @[^@]+@ INDI/gm) ?? []).length
+    await putLocalTree({ id, name: legacy.name.replace(/\.(ged|gedcom|zip)$/i, ''), text: legacy.text, encoding: legacy.encoding, savedAt: legacy.savedAt, persons })
+    // Médias de l'ancien arbre unique : rangés sous le nouvel identifiant
+    const db = await open()
+    await new Promise<void>((resolve, reject) => {
+      const t = db.transaction(MEDIA, 'readwrite')
+      const store = t.objectStore(MEDIA)
+      const req = store.openCursor()
+      req.onsuccess = () => {
+        const cur = req.result
+        if (!cur) return
+        const key = String(cur.key)
+        if (!key.includes('::')) {
+          store.put(cur.value, mediaKey(id, key))
+          store.delete(cur.key)
+        }
+        cur.continue()
+      }
+      t.oncomplete = () => resolve()
+      t.onerror = () => reject(t.error)
+    })
+    // Préférences propres à l'arbre
+    for (const k of ['last', 'dirty', 'cloud']) {
+      const v = getPref(k)
+      if (v !== null) setPref(`${k}:${id}`, v)
+      setPref(k, null)
+    }
+    setPref('tree', id)
+    await tx(LEGACY_FILES, 'readwrite', (s) => s.delete('current'))
+  })().catch(() => undefined)
+  return migrated
+}
+
+// ——— Préférences ———
 
 export function getPref(key: string): string | null {
   try {

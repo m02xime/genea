@@ -687,3 +687,34 @@ p.welcome-cloud { text-align: center; }
 .reimport-names { list-style: none; margin: 0; padding: 0; font-size: 0.88rem; columns: 2; column-gap: 18px; }
 .reimport-names li { break-inside: avoid; padding: 1px 0; }
 @media (max-width: 600px) { .reimport-names { columns: 1; } }
+
+/* ——— Plusieurs arbres : sélecteur et bibliothèque ——— */
+.treeswitch { position: relative; min-width: 0; }
+.treeswitch-btn {
+  display: flex; align-items: center; gap: 4px; max-width: 220px;
+  border: 1px solid var(--line); background: var(--panel-2); border-radius: 8px; padding: 4px 10px;
+  font-size: 0.88rem; color: var(--text); white-space: nowrap;
+}
+.treeswitch-btn:hover { border-color: var(--accent); }
+.treeswitch-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.treeswitch-menu { left: 0; right: auto; min-width: 280px; max-height: 70vh; overflow-y: auto; }
+.account-menu button.on { background: var(--accent-soft); font-weight: 600; }
+.treeswitch-add { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+.treeswitch-add .tree-add { flex-direction: column; align-items: stretch; }
+.tree-add { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.tree-badges { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+.tree-badges .tree-badge { position: static; }
+.tree-badge.on { background: var(--accent); color: #fff; }
+.tree-more { position: relative; }
+.tree-more .account-menu { min-width: 210px; }
+.library .trees li { align-items: flex-start; }
+@media (max-width: 900px) { .treeswitch-btn { max-width: 140px; } }
+
+/* Barre du haut : les onglets ne doivent jamais disparaître (ils défilent si la place manque) */
+.tabs { min-width: 150px; }
+@media (max-width: 1700px) {
+  .topbar { flex-wrap: wrap; row-gap: 6px; }
+  .tabs { order: 10; flex-basis: 100%; }
+  .searchbtn { margin-left: auto; min-width: 0; }
+  .searchbtn-label, .searchbtn kbd { display: none; }
+}

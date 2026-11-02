@@ -8,7 +8,7 @@ import { buildDatabase, parseGedcom, type Database } from './gedcom/model'
 import { serializeAll } from './gedcom/parse'
 import { mediaBlob } from './media'
 import { mediaFilesOf } from './cloud/sync'
-import { getPref, saveFile, setPref } from './storage'
+import { saveTreeText, setPref } from './storage'
 
 const MAX_HISTORY = 50
 
@@ -45,13 +45,19 @@ interface Snapshot {
   text: string
 }
 
-export function useEditorState(db: Database | null, setDb: (db: Database) => void, fileName: string) {
+/**
+ * @param fileName nom proposé pour l'export
+ * @param treeId arbre de la bibliothèque locale dans lequel les modifications sont enregistrées
+ */
+export function useEditorState(db: Database | null, setDb: (db: Database) => void, fileName: string, treeId: string | null) {
   const dbRef = useRef(db)
   dbRef.current = db
+  const treeRef = useRef(treeId)
+  treeRef.current = treeId
   const undoStack = useRef<Snapshot[]>([])
   const redoStack = useRef<Snapshot[]>([])
   const [, setVersion] = useState(0)
-  const [dirty, setDirty] = useState(() => getPref('dirty') === '1')
+  const [dirty, setDirty] = useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
   const saveTimer = useRef<number>()
   const toastId = useRef(0)
@@ -64,14 +70,15 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
 
   const persist = useCallback(
     (next: Database) => {
+      // L'arbre visé est fixé maintenant : un changement d'arbre avant l'écriture ne la détourne pas
+      const id = treeRef.current
+      if (!id) return
       window.clearTimeout(saveTimer.current)
-      saveTimer.current = window.setTimeout(() => {
-        saveFile({ name: fileName, text: serializeAll(next.roots), encoding: 'UTF-8', savedAt: Date.now() })
-      }, 400)
+      saveTimer.current = window.setTimeout(() => saveTreeText(id, serializeAll(next.roots), next.persons.size), 400)
       setDirty(true)
-      setPref('dirty', '1')
+      setPref(`dirty:${id}`, '1')
     },
-    [fileName],
+    [],
   )
 
   const commit = useCallback(
@@ -168,18 +175,17 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 1000)
       setDirty(false)
-      setPref('dirty', null)
+      if (treeRef.current) setPref(`dirty:${treeRef.current}`, null)
       toast(message)
     },
     [fileName, toast, localMedia],
   )
 
-  /** À appeler quand un autre fichier est chargé. */
+  /** À appeler quand un autre arbre est ouvert : historique vidé, indicateur « non exporté » de cet arbre. */
   const reset = useCallback((isDirty = false) => {
     undoStack.current = []
     redoStack.current = []
     setDirty(isDirty)
-    setPref('dirty', isDirty ? '1' : null)
     setVersion((v) => v + 1)
   }, [])
 

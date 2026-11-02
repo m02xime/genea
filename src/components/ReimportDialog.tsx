@@ -61,10 +61,18 @@ function Names({ list, sign }: { list: Person[]; sign: string }) {
   )
 }
 
-export function ReimportDialog({ initialFile, onClose }: { initialFile?: File; onClose: () => void }) {
+interface Props {
+  initialFile?: File
+  /** garder le fichier comme arbre séparé plutôt que de remplacer l'arbre ouvert */
+  onAddAsNew: (file: File) => void
+  onClose: () => void
+}
+
+export function ReimportDialog({ initialFile, onAddAsNew, onClose }: Props) {
   const db = useDb()
   const editor = useEditor()
   const [parsed, setParsed] = useState<Parsed>()
+  const [file, setFile] = useState<File>()
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [over, setOver] = useState(false)
@@ -72,6 +80,7 @@ export function ReimportDialog({ initialFile, onClose }: { initialFile?: File; o
 
   const load = async (file?: File) => {
     if (!file) return
+    setFile(file)
     setBusy(true)
     setError(undefined)
     setParsed(undefined)
@@ -112,6 +121,14 @@ export function ReimportDialog({ initialFile, onClose }: { initialFile?: File; o
       onSubmit={parsed && !busy ? replace : undefined}
       submitLabel={busy ? 'Mise à jour…' : 'Remplacer par cette version'}
       wide
+      danger={
+        parsed &&
+        file && (
+          <button type="button" className="btn" onClick={() => onAddAsNew(file)} disabled={busy}>
+            ＋ Ajouter comme nouvel arbre
+          </button>
+        )
+      }
     >
       <p className="muted small">
         Pour reprendre une nouvelle version de votre arbre (par exemple un nouvel export Filae). L’arbre reste le même dans votre compte et se
@@ -153,7 +170,7 @@ export function ReimportDialog({ initialFile, onClose }: { initialFile?: File; o
           {diff.unrelated && (
             <p className="login-notice">
               ⚠ Très peu de personnes en commun avec l’arbre ouvert : ce fichier semble être <b>un autre arbre</b>. Pour le garder à part, fermez plutôt
-              l’arbre actuel (📂 → Fermer et ouvrir un autre fichier).
+              utilisez « Ajouter comme nouvel arbre ».
             </p>
           )}
           <table className="table">
