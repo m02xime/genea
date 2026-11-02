@@ -679,3 +679,11 @@ p.welcome-cloud { text-align: center; }
 .login-notice { background: color-mix(in srgb, #d68910 14%, var(--panel)); border-left: 3px solid #d68910; padding: 8px 12px; border-radius: 0 8px 8px 0; font-size: 0.88rem; margin: 0; }
 .login-sent .field { max-width: 240px; margin: 10px auto 4px; text-align: left; }
 .modal input.otp-input { font-size: 1.5rem; letter-spacing: 0.35em; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* ——— Menu Fichier et mise à jour ——— */
+.filemenu { position: relative; }
+.reimport-diff { display: flex; flex-direction: column; gap: 8px; }
+.reimport-diff h4 { margin: 4px 0 0; }
+.reimport-names { list-style: none; margin: 0; padding: 0; font-size: 0.88rem; columns: 2; column-gap: 18px; }
+.reimport-names li { break-inside: avoid; padding: 1px 0; }
+@media (max-width: 600px) { .reimport-names { columns: 1; } }

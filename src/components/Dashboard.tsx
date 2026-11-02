@@ -4,7 +4,7 @@ import { href } from '../router'
 import { PersonChip, useDb } from './common'
 
 /** Page d'accueil : vue d'ensemble et statistiques de l'arbre. */
-export function Dashboard({ fileName, encoding, homeId }: { fileName: string; encoding: string; homeId?: string }) {
+export function Dashboard({ fileName, encoding, homeId, onReimport }: { fileName: string; encoding: string; homeId?: string; onReimport: () => void }) {
   const db = useDb()
 
   const s = useMemo(() => {
@@ -51,6 +51,9 @@ export function Dashboard({ fileName, encoding, homeId }: { fileName: string; en
           {fileName} · {db.header.source ?? 'logiciel inconnu'}
           {db.header.date && ` · exporté le ${db.header.date.toLowerCase()}`} · {encoding}
         </span>
+        <button className="btn small" onClick={onReimport} title="Reprendre une nouvelle version du fichier (nouvel export Filae…)">
+          ⟳ Mettre à jour depuis un fichier
+        </button>
       </div>
 
       <div className="stats-row">

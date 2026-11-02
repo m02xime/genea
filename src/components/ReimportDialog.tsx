@@ -1,0 +1,213 @@
+// Mise à jour de l'arbre ouvert à partir d'une nouvelle version du fichier (ex. nouvel export Filae).
+// L'arbre garde son identité (et donc son lien avec le compte en ligne) ; l'opération est annulable (Ctrl+Z).
+
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { isZip, readArchive } from '../archive'
+import { decodeGedcom } from '../gedcom/decode'
+import { fullName, lifespan, normalize, parseGedcom, type Database, type Person } from '../gedcom/model'
+import { useEditor } from '../editor'
+import { storeMedia } from '../media'
+import { go } from '../router'
+import { useDb } from './common'
+import { Modal } from './forms'
+
+interface Parsed {
+  fileName: string
+  db: Database
+  media: { path: string; blob: Blob }[]
+}
+
+/** Clé de rapprochement d'une personne entre deux versions : les identifiants (@I12@) peuvent changer d'un export à l'autre. */
+const keyOf = (p: Person) => normalize(`${p.given}|${p.surname}|${p.birthYear ?? ''}`)
+
+function compare(before: Database, after: Database) {
+  const oldKeys = new Set(before.personList.map(keyOf))
+  const newKeys = new Set(after.personList.map(keyOf))
+  const added = after.personList.filter((p) => !oldKeys.has(keyOf(p)))
+  const removed = before.personList.filter((p) => !newKeys.has(keyOf(p)))
+  const common = after.personList.length - added.length
+  // Moins d'un tiers de personnes en commun : probablement un autre arbre
+  const unrelated = before.personList.length > 5 && common < Math.min(before.personList.length, after.personList.length) / 3
+  return { added, removed, unrelated }
+}
+
+async function readFile(file: File): Promise<Parsed> {
+  const buffer = await file.arrayBuffer()
+  let ged = buffer
+  let fileName = file.name
+  let media: Parsed['media'] = []
+  if (isZip(buffer)) {
+    const archive = readArchive(buffer)
+    ged = archive.ged
+    fileName = archive.gedName
+    media = archive.media
+  }
+  const db = parseGedcom(decodeGedcom(ged).text)
+  if (!db.persons.size) throw new Error('Aucun individu trouvé : est-ce bien un fichier GEDCOM ?')
+  return { fileName, db, media }
+}
+
+function Names({ list, sign }: { list: Person[]; sign: string }) {
+  const shown = list.slice(0, 8)
+  return (
+    <ul className="reimport-names">
+      {shown.map((p) => (
+        <li key={p.id}>
+          {sign} {fullName(p)} <span className="muted">{lifespan(p)}</span>
+        </li>
+      ))}
+      {list.length > shown.length && <li className="muted">… et {list.length - shown.length} autre(s)</li>}
+    </ul>
+  )
+}
+
+export function ReimportDialog({ initialFile, onClose }: { initialFile?: File; onClose: () => void }) {
+  const db = useDb()
+  const editor = useEditor()
+  const [parsed, setParsed] = useState<Parsed>()
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [over, setOver] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+
+  const load = async (file?: File) => {
+    if (!file) return
+    setBusy(true)
+    setError(undefined)
+    setParsed(undefined)
+    try {
+      setParsed(await readFile(file))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (initialFile) load(initialFile)
+  }, [initialFile]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const diff = useMemo(() => (parsed ? compare(db, parsed.db) : null), [db, parsed])
+
+  const replace = async () => {
+    if (!parsed) return
+    setBusy(true)
+    // Médias de l'archive : ajoutés (et envoyés en ligne si l'arbre est synchronisé) ; les médias existants sont conservés
+    for (const m of parsed.media) await storeMedia(m.path, m.blob)
+    const done = editor.apply(`Arbre mis à jour depuis ${parsed.fileName}`, (d) => {
+      d.roots.splice(0, d.roots.length, ...parsed.db.roots)
+      return true
+    })
+    if (done) {
+      onClose()
+      go('accueil')
+    } else setBusy(false)
+  }
+
+  return (
+    <Modal
+      title="Mettre à jour depuis un fichier"
+      onClose={onClose}
+      onSubmit={parsed && !busy ? replace : undefined}
+      submitLabel={busy ? 'Mise à jour…' : 'Remplacer par cette version'}
+      wide
+    >
+      <p className="muted small">
+        Pour reprendre une nouvelle version de votre arbre (par exemple un nouvel export Filae). L’arbre reste le même dans votre compte et se
+        synchronise ; vos médias sont conservés.
+      </p>
+      <div
+        className={`dropzone small ${over ? 'over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault()
+          setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setOver(false)
+          load(e.dataTransfer.files[0])
+        }}
+        onClick={() => input.current?.click()}
+        role="button"
+        tabIndex={0}
+      >
+        {busy && !parsed ? (
+          'Lecture du fichier…'
+        ) : parsed ? (
+          <span>
+            📄 <b>{parsed.fileName}</b> — cliquez pour choisir un autre fichier
+          </span>
+        ) : (
+          <span>
+            📂 Glissez ici le nouveau <code>.ged</code> (ou <code>.zip</code>), ou <u>cliquez pour le choisir</u>
+          </span>
+        )}
+        <input ref={input} type="file" accept=".ged,.gedcom,.zip,text/plain,application/zip" hidden onChange={(e) => load(e.target.files?.[0])} />
+      </div>
+      {error && <p className="error small">{error}</p>}
+
+      {parsed && diff && (
+        <div className="reimport-diff">
+          {diff.unrelated && (
+            <p className="login-notice">
+              ⚠ Très peu de personnes en commun avec l’arbre ouvert : ce fichier semble être <b>un autre arbre</b>. Pour le garder à part, fermez plutôt
+              l’arbre actuel (📂 → Fermer et ouvrir un autre fichier).
+            </p>
+          )}
+          <table className="table">
+            <thead>
+              <tr>
+                <th />
+                <th>Actuel</th>
+                <th>Nouvelle version</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Personnes</td>
+                <td>{db.persons.size.toLocaleString('fr-FR')}</td>
+                <td>{parsed.db.persons.size.toLocaleString('fr-FR')}</td>
+              </tr>
+              <tr>
+                <td>Familles</td>
+                <td>{db.families.size.toLocaleString('fr-FR')}</td>
+                <td>{parsed.db.families.size.toLocaleString('fr-FR')}</td>
+              </tr>
+              <tr>
+                <td>Sources</td>
+                <td>{db.sources.size.toLocaleString('fr-FR')}</td>
+                <td>{parsed.db.sources.size.toLocaleString('fr-FR')}</td>
+              </tr>
+              {parsed.media.length > 0 && (
+                <tr>
+                  <td>Médias dans l’archive</td>
+                  <td>—</td>
+                  <td>{parsed.media.length}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          {diff.added.length > 0 && (
+            <>
+              <h4>Nouvelles personnes ({diff.added.length})</h4>
+              <Names list={diff.added} sign="+" />
+            </>
+          )}
+          {diff.removed.length > 0 && (
+            <>
+              <h4>Personnes absentes de la nouvelle version ({diff.removed.length})</h4>
+              <Names list={diff.removed} sign="−" />
+            </>
+          )}
+          {!diff.added.length && !diff.removed.length && <p className="small">Mêmes personnes dans les deux versions (dates, lieux ou notes ont pu changer).</p>}
+          <p className="muted small">
+            Les modifications faites dans Généa depuis le dernier import seront remplacées par le contenu du fichier. Vous pourrez revenir en arrière
+            avec <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
+          </p>
+        </div>
+      )}
+    </Modal>
+  )
+}

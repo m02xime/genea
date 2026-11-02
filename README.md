@@ -18,6 +18,8 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 ## Fonctionnalités
 
 - Glisser-déposer du `.ged` ; le dernier fichier est conservé (IndexedDB) et rouvert automatiquement.
+- Mise à jour depuis une nouvelle version du fichier (menu 📂, bouton de l'accueil ou dépôt du `.ged` / `.zip` sur l'app) :
+  comparatif des personnes ajoutées / disparues, l'arbre garde son lien avec le compte en ligne, annulable avec `Ctrl+Z`.
 - Encodages : UTF-8, UTF-16, ANSI/Windows-1252, ANSEL (détection automatique, y compris les fichiers mal étiquetés).
 - Dates en français : qualificatifs (vers, avant, entre…), calendrier julien, calendrier républicain avec conversion grégorienne.
 - Fiche individuelle : parents, fratrie, unions et enfants, chronologie avec âges et événements des proches, notes, sources, médias, données GEDCOM brutes.
