@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Dashboard } from './components/Dashboard'
+import { ReimportDialog } from './components/ReimportDialog'
 import { AddPersonDialog } from './components/EditDialogs'
 import { Descendants } from './components/Descendants'
 import { Places, Sources, Surnames } from './components/Indexes'
@@ -54,6 +55,9 @@ export function App() {
   const [publishing, setPublishing] = useState(false)
   const [conflictOpen, setConflictOpen] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
+  const [fileMenu, setFileMenu] = useState(false)
+  /** mise à jour de l'arbre ouvert depuis un fichier (null : fenêtre fermée) */
+  const [reimport, setReimport] = useState<{ file?: File } | null>(null)
   const { user, loading: authLoading, signOut, linkError } = useAuth()
   // Lien de connexion ouvert sur le mauvais appareil, ou expiré : on explique et on propose le code
   useEffect(() => {
@@ -224,6 +228,28 @@ export function App() {
     document.title = p ? `${p.given} ${p.surname} — Généa` : 'Généa — explorateur GEDCOM'
   }, [db, currentId])
 
+  // Déposer un .ged / .zip sur l'application ouverte propose de mettre l'arbre à jour
+  // (les zones qui gèrent elles-mêmes le dépôt, comme les médias, marquent l'événement comme traité)
+  useEffect(() => {
+    if (!db) return
+    const isTreeFile = (f?: File) => !!f && /\.(ged|gedcom|zip)$/i.test(f.name)
+    const over = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
+    }
+    const drop = (e: DragEvent) => {
+      const f = e.dataTransfer?.files[0]
+      if (e.defaultPrevented || !isTreeFile(f)) return
+      e.preventDefault()
+      setReimport({ file: f })
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('drop', drop)
+    }
+  }, [db])
+
   // Raccourcis clavier
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -352,7 +378,7 @@ export function App() {
         </div>
       )
       break
-    default: page = <Dashboard fileName={meta.name} encoding={meta.encoding} homeId={lastPerson} />
+    default: page = <Dashboard fileName={meta.name} encoding={meta.encoding} homeId={lastPerson} onReimport={() => setReimport({})} />
   }
 
   const nextTheme: Record<Theme, Theme> = { auto: 'dark', dark: 'light', light: 'auto' }
@@ -406,15 +432,31 @@ export function App() {
           <button className="iconbtn" onClick={() => setHelp(true)} title="Raccourcis clavier (?)">
             ⌨
           </button>
-          <button className="iconbtn" onClick={closeFile} title={`Fermer ${meta.name} et ouvrir un autre fichier`}>
-            📂
-          </button>
+          <div className="filemenu">
+            <button className="iconbtn" onClick={() => setFileMenu(!fileMenu)} title="Fichier : mettre à jour, ouvrir un autre arbre">
+              📂
+            </button>
+            {fileMenu && (
+              <div className="account-menu" onMouseLeave={() => setFileMenu(false)}>
+                <div className="account-email">{sync.binding?.name ?? meta.name}</div>
+                <button onClick={() => (setFileMenu(false), setReimport({}))}>⟳ Mettre à jour depuis un fichier…</button>
+                <button onClick={() => (setFileMenu(false), startExport())}>💾 Exporter</button>
+                {user && (
+                  <a href={href('arbres')} onClick={() => setFileMenu(false)}>
+                    🌳 Mes arbres en ligne
+                  </a>
+                )}
+                <button onClick={() => (setFileMenu(false), closeFile())}>📂 Fermer et ouvrir un autre fichier</button>
+              </div>
+            )}
+          </div>
         </header>
         <div className="body">
           <Sidebar currentId={currentId} view={route.view} />
           <main className="main">{page}</main>
         </div>
         {palette && <Palette onClose={() => setPalette(false)} />}
+        {reimport && <ReimportDialog initialFile={reimport.file} onClose={() => setReimport(null)} />}
         {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} />}
         {publishing && (
           <PublishDialog
