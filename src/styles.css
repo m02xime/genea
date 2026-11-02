@@ -718,3 +718,15 @@ p.welcome-cloud { text-align: center; }
   .searchbtn { margin-left: auto; min-width: 0; }
   .searchbtn-label, .searchbtn kbd { display: none; }
 }
+
+/* ——— Ascendance : fratrie dans la colonne de la personne centrale ——— */
+.ped-rootcol { align-self: stretch; width: 100%; display: flex; flex-direction: column; gap: 6px; }
+/* Deux moitiés égales : la personne centrale reste au milieu, alignée sur le trait vers ses parents */
+.ped-sibs { flex: 1 1 0; display: flex; flex-direction: column; gap: 5px; }
+.ped-sibs.above { justify-content: flex-end; }
+.ped-sibs.below { justify-content: flex-start; }
+.ped-sibling { padding: 3px 8px; font-size: 0.82rem; opacity: 0.85; box-shadow: none; border-style: dashed; border-left-style: solid; }
+.ped-sibling:hover { opacity: 1; }
+.ped-sibling .ped-meta { font-size: 0.72rem; }
+.ped-children.highlight { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
+.seg button:disabled { opacity: 0.4; cursor: default; }

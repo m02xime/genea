@@ -25,7 +25,8 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 - Encodages : UTF-8, UTF-16, ANSI/Windows-1252, ANSEL (détection automatique, y compris les fichiers mal étiquetés).
 - Dates en français : qualificatifs (vers, avant, entre…), calendrier julien, calendrier républicain avec conversion grégorienne.
 - Fiche individuelle : parents, fratrie, unions et enfants, chronologie avec âges et événements des proches, notes, sources, médias, données GEDCOM brutes.
-- Ascendance (3 à 6 générations, numéros Sosa, recentrage au clic) et descendance dépliable.
+- Ascendance (3 à 6 générations, numéros Sosa, recentrage au clic, fratrie dans la colonne de la personne centrale,
+  « ↑ Parent » / « ↓ Une génération en avant » qui redescend par le chemin emprunté, touches `↑` `↓`) et descendance dépliable.
 - Index des patronymes, des lieux et des sources ; tableau de bord statistique.
 - Carte du monde des lieux (Leaflet), filtrable par naissances / mariages / décès. Les coordonnées du fichier (`MAP LATI/LONG`) sont utilisées si présentes ;
   sinon, sur demande, les lieux sont localisés via geo.api.gouv.fr (communes françaises, grâce au code INSEE ou postal) puis Nominatim/OpenStreetMap.
