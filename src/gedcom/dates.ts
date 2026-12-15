@@ -129,15 +129,17 @@ export function parseDate(raw: string | undefined): GDate | undefined {
     return { raw, text: `${a?.text ?? m[1]} (${m[2]})`, year: a?.year, sort: sortKey(a), approx: false }
   }
 
+  // Les symboles (~ vers, < avant, > après) sont collés à la date : « ~1850 », « <12 mars 1850 »
   const prefixes: [string, string, number, boolean][] = [
-    ['ABT', 'vers', 0, true], ['ABOUT', 'vers', 0, true], ['CA', 'vers', 0, true], ['CIRCA', 'vers', 0, true],
-    ['CAL', 'calculé', 0, true], ['EST', 'estimé', 0, true], ['BEF', 'avant', -1, true],
-    ['AFT', 'après', 1, true], ['FROM', 'depuis', 0, false], ['TO', 'jusqu’au', 0, false],
+    ['ABT', '~', 0, true], ['ABOUT', '~', 0, true], ['CA', '~', 0, true], ['CIRCA', '~', 0, true],
+    ['CAL', 'calculé', 0, true], ['EST', 'estimé', 0, true], ['BEF', '<', -1, true],
+    ['AFT', '>', 1, true], ['FROM', 'depuis', 0, false], ['TO', 'jusqu’au', 0, false],
   ]
   for (const [p, fr, delta, approx] of prefixes) {
     if (up.startsWith(p + ' ') || up.startsWith(p + '. ')) {
       const a = parseSimple(s.slice(s.indexOf(' ') + 1))
-      return { raw, text: `${fr} ${a?.text ?? ''}`.trim(), year: a?.year, sort: sortKey(a, delta), approx }
+      const sep = /^[~<>]$/.test(fr) ? '' : ' '
+      return { raw, text: `${fr}${sep}${a?.text ?? ''}`.trim(), year: a?.year, sort: sortKey(a, delta), approx }
     }
   }
 
