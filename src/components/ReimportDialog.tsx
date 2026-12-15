@@ -4,7 +4,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isZip, readArchive } from '../archive'
 import { decodeGedcom } from '../gedcom/decode'
-import { fullName, lifespan, normalize, parseGedcom, type Database, type Person } from '../gedcom/model'
+import { compareTrees, type Modified } from '../gedcom/compare'
+import { fullName, lifespan, parseGedcom, type Database, type Person } from '../gedcom/model'
 import { useEditor } from '../editor'
 import { storeMedia } from '../media'
 import { go } from '../router'
@@ -15,20 +16,6 @@ interface Parsed {
   fileName: string
   db: Database
   media: { path: string; blob: Blob }[]
-}
-
-/** Clé de rapprochement d'une personne entre deux versions : les identifiants (@I12@) peuvent changer d'un export à l'autre. */
-const keyOf = (p: Person) => normalize(`${p.given}|${p.surname}|${p.birthYear ?? ''}`)
-
-function compare(before: Database, after: Database) {
-  const oldKeys = new Set(before.personList.map(keyOf))
-  const newKeys = new Set(after.personList.map(keyOf))
-  const added = after.personList.filter((p) => !oldKeys.has(keyOf(p)))
-  const removed = before.personList.filter((p) => !newKeys.has(keyOf(p)))
-  const common = after.personList.length - added.length
-  // Moins d'un tiers de personnes en commun : probablement un autre arbre
-  const unrelated = before.personList.length > 5 && common < Math.min(before.personList.length, after.personList.length) / 3
-  return { added, removed, unrelated }
 }
 
 async function readFile(file: File): Promise<Parsed> {
@@ -47,8 +34,20 @@ async function readFile(file: File): Promise<Parsed> {
   return { fileName, db, media }
 }
 
+/** Bouton « … et N autre(s) » qui déplie la liste complète. */
+function More({ hidden, onClick }: { hidden: number; onClick: () => void }) {
+  return hidden > 0 ? (
+    <li>
+      <button type="button" className="linklike small" onClick={onClick}>
+        … et {hidden} autre(s)
+      </button>
+    </li>
+  ) : null
+}
+
 function Names({ list, sign }: { list: Person[]; sign: string }) {
-  const shown = list.slice(0, 8)
+  const [all, setAll] = useState(false)
+  const shown = all ? list : list.slice(0, 8)
   return (
     <ul className="reimport-names">
       {shown.map((p) => (
@@ -56,7 +55,32 @@ function Names({ list, sign }: { list: Person[]; sign: string }) {
           {sign} {fullName(p)} <span className="muted">{lifespan(p)}</span>
         </li>
       ))}
-      {list.length > shown.length && <li className="muted">… et {list.length - shown.length} autre(s)</li>}
+      <More hidden={list.length - shown.length} onClick={() => setAll(true)} />
+    </ul>
+  )
+}
+
+const MAX_CHANGES = 4
+
+function ModifiedList({ list }: { list: Modified[] }) {
+  const [all, setAll] = useState(false)
+  const shown = all ? list : list.slice(0, 8)
+  return (
+    <ul className="reimport-modified">
+      {shown.map(({ after, changes }) => (
+        <li key={after.id}>
+          <span>
+            ✎ {fullName(after)} <span className="muted">{lifespan(after)}</span>
+          </span>
+          <ul>
+            {(all ? changes : changes.slice(0, MAX_CHANGES)).map((c, i) => (
+              <li key={i}>{c}</li>
+            ))}
+            {!all && changes.length > MAX_CHANGES && <li className="muted">… et {changes.length - MAX_CHANGES} autre(s) changement(s)</li>}
+          </ul>
+        </li>
+      ))}
+      <More hidden={list.length - shown.length} onClick={() => setAll(true)} />
     </ul>
   )
 }
@@ -97,7 +121,7 @@ export function ReimportDialog({ initialFile, onAddAsNew, onClose }: Props) {
     if (initialFile) load(initialFile)
   }, [initialFile]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const diff = useMemo(() => (parsed ? compare(db, parsed.db) : null), [db, parsed])
+  const diff = useMemo(() => (parsed ? compareTrees(db, parsed.db) : null), [db, parsed])
 
   const replace = async () => {
     if (!parsed) return
@@ -206,6 +230,12 @@ export function ReimportDialog({ initialFile, onAddAsNew, onClose }: Props) {
               )}
             </tbody>
           </table>
+          {diff.modified.length > 0 && (
+            <>
+              <h4>Personnes modifiées ({diff.modified.length})</h4>
+              <ModifiedList list={diff.modified} />
+            </>
+          )}
           {diff.added.length > 0 && (
             <>
               <h4>Nouvelles personnes ({diff.added.length})</h4>
@@ -218,7 +248,10 @@ export function ReimportDialog({ initialFile, onAddAsNew, onClose }: Props) {
               <Names list={diff.removed} sign="−" />
             </>
           )}
-          {!diff.added.length && !diff.removed.length && <p className="small">Mêmes personnes dans les deux versions (dates, lieux ou notes ont pu changer).</p>}
+          {!diff.added.length && !diff.removed.length && !diff.modified.length && <p className="small">Aucune différence sur les personnes.</p>}
+          {diff.unchanged > 0 && (diff.added.length > 0 || diff.removed.length > 0 || diff.modified.length > 0) && (
+            <p className="muted small">{diff.unchanged.toLocaleString('fr-FR')} personne(s) inchangée(s).</p>
+          )}
           <p className="muted small">
             Les modifications faites dans Généa depuis le dernier import seront remplacées par le contenu du fichier. Vous pourrez revenir en arrière
             avec <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
