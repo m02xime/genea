@@ -1,6 +1,6 @@
 // Construction d'un modèle exploitable (individus, familles, sources, lieux) à partir des nœuds GEDCOM.
 
-import { parseDate, type GDate } from './dates'
+import { parseDate, yearLabel, type GDate } from './dates'
 import { child, children, parseLines, val, type GNode } from './parse'
 
 export type Sex = 'M' | 'F' | 'U'
@@ -423,8 +423,10 @@ export function fullName(p: Person): string {
 export function lifespan(p: Person): string {
   const b = p.birthYear, d = p.deathYear
   if (b === undefined && d === undefined) return ''
-  const fmt = (y: number | undefined, e?: GEvent) => (y === undefined ? '?' : e?.date?.approx ? `~${y}` : String(y))
-  return `${fmt(b, p.birth)} – ${d !== undefined || p.death ? fmt(d, p.death) : ''}`.trim()
+  const fmt = (y: number | undefined, e?: GEvent) => (y === undefined ? '?' : yearLabel(e?.date) ?? String(y))
+  // Sans décès connu (personne vivante) : l'année de naissance seule, sans tiret
+  if (d === undefined && !p.death) return fmt(b, p.birth)
+  return `${fmt(b, p.birth)} – ${fmt(d, p.death)}`
 }
 
 export function ageAt(p: Person, date?: GDate): number | undefined {

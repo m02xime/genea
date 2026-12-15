@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { unlinkChild, unlinkSpouse } from '../gedcom/edit'
 import { ageAt, fullName, parentsOf, siblingsOf, unionsOf, type Family, type GEvent, type Media, type Person } from '../gedcom/model'
 import { serialize, type GNode } from '../gedcom/parse'
+import { yearLabel } from '../gedcom/dates'
 import { useEditor } from '../editor'
 import { href } from '../router'
 import { Citations, Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common'
@@ -91,7 +92,7 @@ export function PersonPage({ id }: { id: string }) {
     const gallery: { m: Media; owner: GNode; context?: string }[] = [
       ...p.media.map((m) => ({ m, owner: p.node })),
       ...[...p.events, ...unions.flatMap((u) => u.family.events)].flatMap((e) =>
-        e.media.map((m) => ({ m, owner: e.node, context: [e.label, e.date?.year].filter(Boolean).join(' ') })),
+        e.media.map((m) => ({ m, owner: e.node, context: [e.label, yearLabel(e.date)].filter(Boolean).join(' ') })),
       ),
     ]
 
@@ -255,7 +256,7 @@ export function PersonPage({ id }: { id: string }) {
                 return (
                   <li key={i} className={`tl-${kind} tl-${e.tag} ${editable ? 'editable' : ''}`}>
                     <div className="tl-date">
-                      {e.date?.year ?? '—'}
+                      {yearLabel(e.date) ?? '—'}
                       {age !== undefined && <span className="tl-age">{age} ans</span>}
                     </div>
                     <div className="tl-body">
