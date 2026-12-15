@@ -5,7 +5,8 @@ import type { NewPersonInput } from '../gedcom/edit'
 import type { Sex } from '../gedcom/model'
 import { useAuth } from '../cloud/auth'
 import { readBinding } from '../cloud/sync'
-import { deleteTree as deleteCloudTree, listTrees, renameTree as renameCloudTree, type TreeSummary } from '../cloud/trees'
+import { ShareDialog } from '../cloud/CloudUI'
+import { deleteTree as deleteCloudTree, listTrees, removeMember, renameTree as renameCloudTree, type TreeSummary } from '../cloud/trees'
 import type { TreeInfo } from '../storage'
 import { Field, Modal } from './forms'
 
@@ -28,6 +29,8 @@ interface Entry {
   updated: number
   localId?: string
   cloudId?: string
+  /** arbre du compte (chargé) : propriétaire et adresse du propriétaire */
+  cloud?: TreeSummary
 }
 
 const when = (t: number) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(t))
@@ -116,6 +119,9 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
   const [cloudError, setCloudError] = useState<string>()
   const [busy, setBusy] = useState<string>()
   const [menu, setMenu] = useState<string>()
+  const [share, setShare] = useState<Entry>()
+  /** arbre partagé par un autre compte */
+  const sharedWithMe = (e: Entry) => !!user && !!e.cloud && e.cloud.owner !== user.id
 
   const refreshCloud = () =>
     listTrees()
@@ -141,10 +147,11 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
         localId: t.id,
         // lié mais absent de la liste du compte (pas encore chargée, ou supprimé) : on garde l'information
         cloudId: c?.id ?? (cloud === null ? cloudId : undefined),
+        cloud: c,
       })
     }
     for (const c of cloud ?? []) {
-      if (!matched.has(c.id)) out.push({ key: c.id, name: c.name, persons: c.person_count, updated: Date.parse(c.updated_at), cloudId: c.id })
+      if (!matched.has(c.id)) out.push({ key: c.id, name: c.name, persons: c.person_count, updated: Date.parse(c.updated_at), cloudId: c.id, cloud: c })
     }
     return out.sort((a, b) => b.updated - a.updated)
   }, [local, cloud])
@@ -185,8 +192,24 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
     run(e.key, async () => {
       if (!user || !e.cloudId) return
       const also = e.localId ? '\nLa copie de cet appareil sera conservée, mais ne sera plus synchronisée.' : ''
-      if (!window.confirm(`Supprimer définitivement « ${e.name} » de votre compte, avec ses médias en ligne ?${also}\nCette action est irréversible.`)) return
+      if (
+        !window.confirm(
+          `Supprimer définitivement « ${e.name} » de votre compte, avec ses médias en ligne ?${also}\n` +
+            'Les personnes avec qui il est partagé le perdront aussi.\nCette action est irréversible.',
+        )
+      )
+        return
       await deleteCloudTree(user.id, e.cloudId)
+      actions.cloudDeleted(e.cloudId)
+      await refreshCloud()
+    })
+
+  const leave = (e: Entry) =>
+    run(e.key, async () => {
+      if (!user?.email || !e.cloudId) return
+      const also = e.localId ? '\nLa copie de cet appareil sera conservée, mais ne recevra plus les modifications.' : ''
+      if (!window.confirm(`Quitter l’arbre partagé « ${e.name} » ?${also}`)) return
+      await removeMember(e.cloudId, user.email)
       actions.cloudDeleted(e.cloudId)
       await refreshCloud()
     })
@@ -209,10 +232,20 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
                 <span className="tree-badges">
                   {e.localId && <span className="tree-badge" title="Disponible sur cet appareil, même hors connexion">💻 cet appareil</span>}
                   {e.cloudId && <span className="tree-badge" title="Enregistré dans votre compte">☁ en ligne</span>}
+                  {sharedWithMe(e) && (
+                    <span className="tree-badge" title="Arbre d’un autre compte, partagé avec vous : vous pouvez le modifier">
+                      👥 partagé par {e.cloud!.owner_email ?? 'un autre compte'}
+                    </span>
+                  )}
                   {current && <span className="tree-badge on">ouvert</span>}
                   {busy === e.key && <span className="tree-badge">…</span>}
                 </span>
               </button>
+              {e.cloud && user && (
+                <button className="iconbtn" title="Partager avec d’autres comptes" disabled={!!busy} onClick={() => setShare(e)}>
+                  👥
+                </button>
+              )}
               <button className="iconbtn" title="Renommer" disabled={!!busy} onClick={() => rename(e)}>
                 ✎
               </button>
@@ -223,7 +256,8 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
                 {menu === e.key && (
                   <div className="account-menu" onMouseLeave={() => setMenu(undefined)}>
                     {e.localId && <button onClick={() => removeLocal(e)}>💻 Retirer de cet appareil</button>}
-                    {e.cloudId && user && <button onClick={() => removeCloud(e)}>☁ Supprimer du compte</button>}
+                    {e.cloudId && user && !sharedWithMe(e) && <button onClick={() => removeCloud(e)}>☁ Supprimer du compte</button>}
+                    {sharedWithMe(e) && <button onClick={() => leave(e)}>👥 Quitter l’arbre partagé</button>}
                   </div>
                 )}
               </div>
@@ -232,6 +266,19 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
         })}
       </ul>
       <AddTreeButtons actions={actions} />
+      {share?.cloud && user && (
+        <ShareDialog
+          treeId={share.cloud.id}
+          name={share.name}
+          isOwner={share.cloud.owner === user.id}
+          ownerEmail={share.cloud.owner_email}
+          onLeft={() => {
+            actions.cloudDeleted(share.cloud!.id)
+            refreshCloud()
+          }}
+          onClose={() => setShare(undefined)}
+        />
+      )}
     </div>
   )
 }

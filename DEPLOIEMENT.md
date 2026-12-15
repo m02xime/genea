@@ -77,3 +77,18 @@ Avec un domaine personnel, l'ajouter aussi dans les *Redirect URLs* de Supabase.
 - Si l'arbre a été modifié entre-temps sur un autre appareil, l'application le signale (« Conflit ») et demande quelle version garder.
 - Les médias sont rangés dans le bucket privé `media`, sous `<utilisateur>/<arbre>/medias/…`, et téléchargés à la demande sur un nouvel appareil.
 - La déconnexion efface la copie locale de l'arbre (ordinateur partagé) ; il reste dans le compte.
+- Tant qu'un arbre lié est ouvert, sa version en ligne est relue toutes les 20 s (et au retour sur l'onglet) :
+  les modifications faites ailleurs s'affichent d'elles-mêmes s'il n'y a rien en attente d'envoi ici.
+
+## Partage d'un arbre entre comptes
+
+- Le propriétaire invite d'autres personnes par adresse e-mail (menu 📂 → « 👥 Partager… », ou 👥 dans « Mes arbres »).
+  L'invitation vaut aussi pour une adresse qui n'a pas encore de compte : l'arbre apparaît à sa première connexion.
+- Les personnes invitées peuvent consulter et modifier l'arbre et ses médias ; seul le propriétaire invite, retire un accès ou supprime l'arbre.
+  Un membre peut quitter l'arbre (il garde sa copie locale, qui n'est plus synchronisée).
+- Les médias restent rangés chez le propriétaire (`<propriétaire>/<arbre>/medias/…`), y compris ceux ajoutés par un membre.
+- Deux personnes qui modifient l'arbre au même moment : la seconde à enregistrer voit le « Conflit » et choisit la version à garder.
+
+**Mise à jour d'une base existante** : réexécuter [`supabase/schema.sql`](supabase/schema.sql) dans **SQL Editor**
+(il peut être relancé sans risque) **avant** de déployer cette version de l'application : elle lit des colonnes
+(`owner_email`) et une table (`tree_members`) que l'ancien schéma n'a pas.

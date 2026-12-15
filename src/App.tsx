@@ -26,9 +26,9 @@ import {
   type StoredTree, type TreeInfo,
 } from './storage'
 import { useAuth } from './cloud/auth'
-import { AccountMenu, ConflictDialog, LoginDialog, PublishDialog } from './cloud/CloudUI'
+import { AccountMenu, ConflictDialog, LoginDialog, PublishDialog, ShareDialog } from './cloud/CloudUI'
 import { cloudEnabled } from './cloud/supabase'
-import { hashText, readBinding, useCloudSync, writeBinding } from './cloud/sync'
+import { hashText, ownerOf, readBinding, useCloudSync, writeBinding } from './cloud/sync'
 import { getTree as getCloudTree, renameTree as renameCloudTree } from './cloud/trees'
 
 const PERSON_VIEWS = ['fiche', 'arbre', 'descendance']
@@ -62,6 +62,7 @@ export function App() {
   const [exportChoice, setExportChoice] = useState<number | null>(null)
   const [publishing, setPublishing] = useState(false)
   const [conflictOpen, setConflictOpen] = useState(false)
+  const [sharing, setSharing] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const [fileMenu, setFileMenu] = useState(false)
   const [treeMenu, setTreeMenu] = useState(false)
@@ -205,7 +206,7 @@ export function App() {
     const t = await getCloudTree(cloudId)
     const rec: StoredTree = { id: newTreeId(), name: t.name, text: t.gedcom, encoding: 'UTF-8', savedAt: Date.now(), persons: t.person_count }
     await putLocalTree(rec)
-    writeBinding(rec.id, { treeId: t.id, name: t.name, version: t.version, syncedHash: hashText(t.gedcom) })
+    writeBinding(rec.id, { treeId: t.id, ownerId: t.owner, ownerEmail: t.owner_email, name: t.name, version: t.version, syncedHash: hashText(t.gedcom) })
     await activate(rec, ['accueil'])
   }
 
@@ -522,6 +523,10 @@ export function App() {
               <div className="account-menu" onMouseLeave={() => setFileMenu(false)}>
                 <div className="account-email">{tree?.name ?? meta.name}</div>
                 <button onClick={() => (setFileMenu(false), setReimport({}))}>⟳ Mettre à jour depuis un fichier…</button>
+                {user && (
+                  // Un arbre doit d'abord être enregistré en ligne pour être partagé
+                  <button onClick={() => (setFileMenu(false), sync.binding ? setSharing(true) : setPublishing(true))}>👥 Partager…</button>
+                )}
                 <button onClick={() => (setFileMenu(false), startExport())}>💾 Exporter</button>
                 <a href={href('arbres')} onClick={() => setFileMenu(false)}>
                   🗂 Mes arbres
@@ -558,6 +563,19 @@ export function App() {
               editor.toast(`« ${name} » est enregistré dans votre compte`)
             }}
             onClose={() => setPublishing(false)}
+          />
+        )}
+        {sharing && sync.binding && user && (
+          <ShareDialog
+            treeId={sync.binding.treeId}
+            name={tree?.name ?? sync.binding.name}
+            isOwner={ownerOf(sync.binding, user) === user.id}
+            ownerEmail={sync.binding.ownerEmail}
+            onLeft={() => {
+              sync.unbind()
+              editor.toast('Vous avez quitté cet arbre partagé : il reste sur cet appareil.')
+            }}
+            onClose={() => setSharing(false)}
           />
         )}
         {conflictOpen && (

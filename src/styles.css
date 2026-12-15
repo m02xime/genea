@@ -732,3 +732,7 @@ p.welcome-cloud { text-align: center; }
 .ped-sibling .ped-meta { font-size: 0.72rem; }
 .ped-children.highlight { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
 .seg button:disabled { opacity: 0.4; cursor: default; }
+
+/* Partage d'un arbre */
+.share-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; }
+.share-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
