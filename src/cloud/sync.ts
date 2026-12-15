@@ -1,7 +1,10 @@
 // Synchronisation de l'arbre ouvert avec son exemplaire en ligne.
 // - Chaque arbre de la bibliothèque locale peut être lié à un arbre du compte (préférence « cloud:<id local> »).
 // - Chaque modification est envoyée ~1,5 s après la dernière action ; un envoi en attente est terminé si l'on change d'arbre.
-// - Le numéro de version détecte une modification faite entre-temps sur un autre appareil : rien n'est écrasé sans accord.
+// - Le numéro de version détecte une modification faite entre-temps ailleurs (autre appareil, ou personne avec qui l'arbre
+//   est partagé) : rien n'est écrasé sans accord.
+// - Tant que l'arbre est ouvert, la version en ligne est relue régulièrement : les modifications faites ailleurs apparaissent
+//   d'elles-mêmes quand il n'y a rien en attente d'envoi ici.
 // - Les médias suivent : envoyés à l'ajout, téléchargés à la demande.
 
 import type { User } from '@supabase/supabase-js'
@@ -17,6 +20,9 @@ export type SyncStatus = 'local' | 'pending' | 'saving' | 'saved' | 'offline' | 
 export interface Binding {
   /** identifiant de l'arbre dans le compte */
   treeId: string
+  /** compte propriétaire de l'arbre (absent des liens créés avant le partage : c'est alors l'utilisateur) */
+  ownerId?: string
+  ownerEmail?: string | null
   name: string
   version: number
   /** empreinte du dernier texte envoyé : savoir au démarrage s'il reste des modifications non synchronisées */
@@ -25,6 +31,11 @@ export interface Binding {
 
 const SAVE_DELAY = 1500
 const RETRY_DELAY = 30000
+/** relecture de la version en ligne, tant que la page est visible */
+const POLL_DELAY = 20000
+
+/** Compte propriétaire de l'arbre lié, chez qui sont rangés ses médias. */
+export const ownerOf = (b: Binding, user: User) => b.ownerId ?? user.id
 
 /** Empreinte FNV-1a : suffisante pour savoir si le texte a changé. */
 export function hashText(s: string): string {
@@ -174,43 +185,80 @@ export function useCloudSync({ db, user, treeId, replaceText, toast }: Options) 
     return () => window.removeEventListener('beforeunload', on)
   }, [status])
 
-  // ——— À l'ouverture d'un arbre lié : une version plus récente existe-t-elle en ligne ? ———
-  useEffect(() => {
-    const b = bindingRef.current
-    if (!db || !b || !user || !treeId || checked.current === treeId) return
-    checked.current = treeId
-    const localId = treeId
-    getTreeVersion(b.treeId)
-      .then(async (remoteVersion) => {
+  // ——— Version plus récente en ligne : à l'ouverture, puis régulièrement tant que l'arbre est ouvert ———
+  const statusRef = useRef(status)
+  statusRef.current = status
+  const dbRef = useRef(db)
+  dbRef.current = db
+  const checking = useRef(false)
+  /** rechargement de la version en ligne (défini plus bas) */
+  const reloadRef = useRef<() => Promise<void>>()
+
+  const checkRemote = useCallback(
+    async (opening: boolean) => {
+      const b = bindingRef.current
+      const localId = treeRef.current
+      const current = dbRef.current
+      if (!b || !user || !localId || !current || checking.current) return
+      // Envoi en cours ou en attente : il détectera lui-même un éventuel conflit
+      if (!opening && statusRef.current !== 'saved') return
+      checking.current = true
+      try {
+        const remoteVersion = await getTreeVersion(b.treeId)
         if (localId !== treeRef.current) return
         if (remoteVersion === undefined) {
-          // Arbre supprimé en ligne (ou autre compte) : il reste un arbre local
+          // Arbre supprimé en ligne, ou partage retiré : il reste un arbre local
           setBindingFor(localId, null)
           setStatus('local')
-          toast('Cet arbre n’existe plus dans votre compte : il reste disponible sur cet appareil.')
-        } else if (remoteVersion > b.version) {
-          const unsynced = hashText(serializeAll(db.roots)) !== b.syncedHash
+          toast('Cet arbre n’est plus dans votre compte (supprimé, ou partage retiré) : il reste disponible sur cet appareil.')
+        } else if (remoteVersion > (bindingRef.current?.version ?? b.version)) {
+          const unsynced = hashText(serializeAll(current.roots)) !== bindingRef.current?.syncedHash
           if (unsynced) setStatus('conflict')
           else {
-            await reloadRemote()
-            toast('Version plus récente chargée depuis votre compte')
+            await reloadRef.current?.()
+            toast(opening ? 'Version plus récente chargée depuis votre compte' : 'Arbre mis à jour avec les modifications faites ailleurs')
           }
-        }
-      })
-      .catch(() => setStatus('offline'))
-  }, [db, user, treeId]) // eslint-disable-line react-hooks/exhaustive-deps
+        } else if (statusRef.current === 'offline') setStatus('saved')
+      } catch {
+        if (opening) setStatus('offline')
+      } finally {
+        checking.current = false
+      }
+    },
+    [user, toast, setBindingFor],
+  )
+
+  useEffect(() => {
+    if (!db || !bindingRef.current || !user || !treeId || checked.current === treeId) return
+    checked.current = treeId
+    checkRemote(true)
+  }, [db, user, treeId, checkRemote])
+
+  useEffect(() => {
+    if (!binding || !user) return
+    const tick = () => document.visibilityState === 'visible' && checkRemote(false)
+    const id = window.setInterval(tick, POLL_DELAY)
+    window.addEventListener('focus', tick)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(id)
+      window.removeEventListener('focus', tick)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [binding?.treeId, user?.id, checkRemote]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ——— Médias de l'arbre en ligne ———
   useEffect(() => {
     const b = binding
     if (!b || !user) return setRemoteMedia(null)
+    const owner = ownerOf(b, user)
     setRemoteMedia({
-      upload: (path, blob) => uploadMedia(user.id, b.treeId, path, blob),
-      download: (path) => downloadMedia(user.id, b.treeId, path),
+      upload: (path, blob) => uploadMedia(owner, b.treeId, path, blob),
+      download: (path) => downloadMedia(owner, b.treeId, path),
       onError: (e) => toast(`Média non envoyé en ligne : ${e instanceof Error ? e.message : e}`, { error: true }),
     })
     return () => setRemoteMedia(null)
-  }, [binding?.treeId, user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [binding?.treeId, binding?.ownerId, user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ——— Actions ———
 
@@ -233,10 +281,11 @@ export function useCloudSync({ db, user, treeId, replaceText, toast }: Options) 
     if (!b || !localId) return
     const t = await getTree(b.treeId)
     lastText.current = t.gedcom
-    setBindingFor(localId, { treeId: t.id, name: t.name, version: t.version, syncedHash: hashText(t.gedcom) })
+    setBindingFor(localId, { treeId: t.id, ownerId: t.owner, ownerEmail: t.owner_email, name: t.name, version: t.version, syncedHash: hashText(t.gedcom) })
     await replaceText(t.gedcom)
     setStatus('saved')
   }, [replaceText, setBindingFor])
+  reloadRef.current = reloadRemote
 
   /** Enregistre l'arbre ouvert comme nouvel arbre du compte, avec ses médias. */
   const publish = useCallback(
@@ -247,7 +296,7 @@ export function useCloudSync({ db, user, treeId, replaceText, toast }: Options) 
       const t = await createTree(name, text, db.persons.size)
       lastText.current = text
       checked.current = localId
-      setBindingFor(localId, { treeId: t.id, name: t.name, version: t.version, syncedHash: hashText(text) })
+      setBindingFor(localId, { treeId: t.id, ownerId: t.owner, ownerEmail: t.owner_email, name: t.name, version: t.version, syncedHash: hashText(text) })
       setStatus('saved')
       // Envoi des médias déjà présents dans ce navigateur
       const files = mediaFilesOf(db.roots)

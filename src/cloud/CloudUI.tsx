@@ -5,6 +5,7 @@ import { getPref, setPref } from '../storage'
 import { useAuth } from './auth'
 import { cloudEnabled } from './supabase'
 import type { SyncStatus } from './sync'
+import { addMember, listMembers, removeMember, type Member } from './trees'
 
 // ——— Connexion ———
 
@@ -143,7 +144,7 @@ const STATUS: Record<SyncStatus, { icon: string; text: string; title: string }> 
   saved: { icon: '☁', text: 'Enregistré', title: 'Toutes les modifications sont enregistrées dans votre compte' },
   offline: { icon: '⚠', text: 'Hors ligne', title: 'Pas de connexion : les modifications seront envoyées au retour du réseau' },
   error: { icon: '⚠', text: 'Erreur d’envoi', title: 'Nouvel essai automatique dans 30 secondes' },
-  conflict: { icon: '⚠', text: 'Conflit', title: 'Cet arbre a été modifié depuis un autre appareil' },
+  conflict: { icon: '⚠', text: 'Conflit', title: 'Cet arbre a été modifié ailleurs (autre appareil ou personne avec qui il est partagé)' },
 }
 
 interface AccountProps {
@@ -208,8 +209,11 @@ export function AccountMenu({ status, hasTree, onPublish, onConflict, onSignOut 
 
 export function ConflictDialog({ onReload, onOverwrite, onClose }: { onReload: () => void; onOverwrite: () => void; onClose: () => void }) {
   return (
-    <Modal title="Arbre modifié sur un autre appareil" onClose={onClose}>
-      <p>Depuis votre dernier enregistrement, cet arbre a été modifié ailleurs (autre ordinateur, téléphone, autre onglet).</p>
+    <Modal title="Arbre modifié ailleurs" onClose={onClose}>
+      <p>
+        Depuis votre dernier enregistrement, cet arbre a été modifié ailleurs (autre ordinateur, téléphone, autre onglet, ou personne avec qui
+        il est partagé).
+      </p>
       <div className="export-box">
         <button type="button" className="export-choice" onClick={onReload}>
           <b>⬇ Charger la version en ligne</b>
@@ -217,7 +221,7 @@ export function ConflictDialog({ onReload, onOverwrite, onClose }: { onReload: (
         </button>
         <button type="button" className="export-choice" onClick={onOverwrite}>
           <b>⬆ Garder la version de ce navigateur</b>
-          <span>Elle remplace la version en ligne ; les modifications faites sur l’autre appareil seront perdues.</span>
+          <span>Elle remplace la version en ligne ; les modifications faites ailleurs seront perdues.</span>
         </button>
       </div>
       <p className="muted small">En cas de doute, exportez d’abord un .ged de sécurité (💾 Exporter).</p>
@@ -248,6 +252,114 @@ export function PublishDialog({ defaultName, onPublish, onClose }: { defaultName
       <Field label="Nom de l’arbre">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ex. Famille Martin" />
       </Field>
+      {error && <p className="error small">{error}</p>}
+    </Modal>
+  )
+}
+
+// ——— Partage d'un arbre avec d'autres comptes ———
+
+interface ShareProps {
+  treeId: string
+  name: string
+  /** l'utilisateur connecté est le propriétaire de l'arbre (lui seul invite et retire) */
+  isOwner: boolean
+  ownerEmail?: string | null
+  /** l'utilisateur a quitté l'arbre partagé */
+  onLeft: () => void
+  onClose: () => void
+}
+
+export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose }: ShareProps) {
+  const { user } = useAuth()
+  const [members, setMembers] = useState<Member[] | null>(null)
+  const [email, setEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+
+  const refresh = () =>
+    listMembers(treeId)
+      .then(setMembers)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+  useEffect(() => {
+    refresh()
+  }, [treeId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await fn()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const invite = () =>
+    run(async () => {
+      const addr = email.trim().toLowerCase()
+      if (!/^\S+@\S+\.\S+$/.test(addr)) throw new Error('Adresse e-mail invalide.')
+      if (addr === user?.email?.toLowerCase()) throw new Error('C’est votre propre adresse.')
+      await addMember(treeId, addr)
+      setEmail('')
+      await refresh()
+    })
+
+  const remove = (m: Member) =>
+    run(async () => {
+      if (!window.confirm(`Retirer l’accès de ${m.email} à « ${name} » ?\nL’arbre restera sur ses appareils, mais ne sera plus synchronisé.`)) return
+      await removeMember(treeId, m.email)
+      await refresh()
+    })
+
+  const leave = () =>
+    run(async () => {
+      if (!user?.email) return
+      if (!window.confirm(`Quitter l’arbre partagé « ${name} » ?\nIl restera sur cet appareil, mais ne recevra plus les modifications.`)) return
+      await removeMember(treeId, user.email)
+      onLeft()
+      onClose()
+    })
+
+  return (
+    <Modal title={`Partager « ${name} »`} onClose={onClose} onSubmit={isOwner && !busy && email.trim() ? invite : undefined} submitLabel="Inviter">
+      <p className="muted small">
+        Les personnes invitées retrouvent l’arbre dans « 🗂 Mes arbres » en se connectant avec leur adresse (le compte est créé à la première
+        connexion). Elles peuvent le consulter et le modifier, ainsi que ses médias ; chacun voit les modifications des autres en quelques
+        secondes. Seul le propriétaire peut inviter, retirer un accès ou supprimer l’arbre.
+      </p>
+      <ul className="share-list">
+        <li>
+          <span>👑 {isOwner ? `${user?.email} (vous)` : ownerEmail ?? 'Propriétaire'}</span>
+          <span className="muted small">propriétaire</span>
+        </li>
+        {members === null && !error && <li className="muted small">Chargement…</li>}
+        {members?.map((m) => (
+          <li key={m.email}>
+            <span>👤 {m.email === user?.email?.toLowerCase() ? `${m.email} (vous)` : m.email}</span>
+            {isOwner ? (
+              <button type="button" className="linklike small" disabled={busy} onClick={() => remove(m)}>
+                Retirer
+              </button>
+            ) : (
+              <span className="muted small">peut modifier</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {isOwner ? (
+        <Field label="Inviter par adresse e-mail">
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="cousine@exemple.fr" disabled={busy} />
+        </Field>
+      ) : (
+        <p className="small">
+          <button type="button" className="linklike small" disabled={busy} onClick={leave}>
+            Quitter cet arbre partagé
+          </button>
+        </p>
+      )}
       {error && <p className="error small">{error}</p>}
     </Modal>
   )
