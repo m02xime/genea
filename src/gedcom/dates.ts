@@ -8,7 +8,13 @@ export interface GDate {
   /** clé de tri AAAAMMJJ (0 si inconnue) */
   sort: number
   approx: boolean
+  /** repère devant l'année seule : ~ (approximative), < (avant), > (après) */
+  mark?: '~' | '<' | '>'
 }
+
+/** Année seule avec son repère : « ~1850 », « <1700 », « >1900 ». */
+export const yearLabel = (d: GDate | undefined) =>
+  d?.year === undefined ? undefined : `${d.mark ?? (d.approx ? '~' : '')}${d.year}`
 
 const MONTHS: Record<string, number> = {
   JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12,
@@ -139,7 +145,8 @@ export function parseDate(raw: string | undefined): GDate | undefined {
     if (up.startsWith(p + ' ') || up.startsWith(p + '. ')) {
       const a = parseSimple(s.slice(s.indexOf(' ') + 1))
       const sep = /^[~<>]$/.test(fr) ? '' : ' '
-      return { raw, text: `${fr}${sep}${a?.text ?? ''}`.trim(), year: a?.year, sort: sortKey(a, delta), approx }
+      const mark = fr === '<' || fr === '>' ? fr : approx ? '~' : undefined
+      return { raw, text: `${fr}${sep}${a?.text ?? ''}`.trim(), year: a?.year, sort: sortKey(a, delta), approx, mark }
     }
   }
 
