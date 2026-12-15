@@ -687,6 +687,8 @@ p.welcome-cloud { text-align: center; }
 .reimport-names { list-style: none; margin: 0; padding: 0; font-size: 0.88rem; columns: 2; column-gap: 18px; }
 .reimport-names li { break-inside: avoid; padding: 1px 0; }
 @media (max-width: 600px) { .reimport-names { columns: 1; } }
+.reimport-modified { list-style: none; margin: 0; padding: 0; font-size: 0.88rem; display: flex; flex-direction: column; gap: 6px; }
+.reimport-modified ul { list-style: none; margin: 2px 0 0; padding-left: 18px; color: var(--muted); font-size: 0.84rem; }
 
 /* ——— Plusieurs arbres : sélecteur et bibliothèque ——— */
 .treeswitch { position: relative; min-width: 0; }
