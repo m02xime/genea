@@ -209,19 +209,24 @@ export function App() {
     await activate(rec, ['accueil'])
   }
 
-  const renameLocal = async (localId: string, name: string) => {
+  /** Renomme l'arbre dans la bibliothèque locale (et dans l'en-tête s'il est ouvert). */
+  const renameLocalOnly = async (localId: string, name: string) => {
     await renameLocalTree(localId, name)
+    if (localId === treeRef.current?.id) {
+      setTree((t) => (t ? { ...t, name } : t))
+      setMeta((m) => ({ ...m, name }))
+    }
+    refreshLibrary()
+  }
+
+  const renameLocal = async (localId: string, name: string) => {
     const b = readBinding(localId)
     if (b) {
       await renameCloudTree(b.treeId, name).catch(() => undefined)
       if (localId === treeRef.current?.id) sync.rename(name)
       else writeBinding(localId, { ...b, name })
     }
-    if (localId === treeRef.current?.id) {
-      setTree((t) => (t ? { ...t, name } : t))
-      setMeta((m) => ({ ...m, name }))
-    }
-    refreshLibrary()
+    await renameLocalOnly(localId, name)
   }
 
   /** Ferme l'arbre ouvert (il reste dans la bibliothèque) et revient à la liste des arbres. */
@@ -547,6 +552,9 @@ export function App() {
             defaultName={(tree?.name ?? meta.name).replace(/\.(ged|gedcom|zip)$/i, '')}
             onPublish={async (name) => {
               await sync.publish(name)
+              // Le nom choisi vaut aussi pour la copie locale (sinon elle garde le nom du fichier importé)
+              const localId = treeRef.current?.id
+              if (localId && name !== treeRef.current?.name) await renameLocalOnly(localId, name)
               editor.toast(`« ${name} » est enregistré dans votre compte`)
             }}
             onClose={() => setPublishing(false)}
