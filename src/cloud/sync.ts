@@ -7,6 +7,7 @@
 //   d'elles-mêmes quand il n'y a rien en attente d'envoi ici.
 // - Les médias suivent : envoyés à l'ajout, téléchargés à la demande.
 
+import { frenchError } from './errors'
 import type { User } from '@supabase/supabase-js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Database } from '../gedcom/model'
@@ -255,7 +256,7 @@ export function useCloudSync({ db, user, treeId, replaceText, toast }: Options) 
     setRemoteMedia({
       upload: (path, blob) => uploadMedia(owner, b.treeId, path, blob),
       download: (path) => downloadMedia(owner, b.treeId, path),
-      onError: (e) => toast(`Média non envoyé en ligne : ${e instanceof Error ? e.message : e}`, { error: true }),
+      onError: (e) => toast(`Média non envoyé en ligne : ${frenchError(e)}`, { error: true }),
     })
     return () => setRemoteMedia(null)
   }, [binding?.treeId, binding?.ownerId, user?.id]) // eslint-disable-line react-hooks/exhaustive-deps

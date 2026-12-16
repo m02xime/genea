@@ -1,3 +1,4 @@
+import { frenchError } from './errors'
 import { useEffect, useRef, useState } from 'react'
 import { Field, Modal } from '../components/forms'
 import { href } from '../router'
@@ -46,7 +47,7 @@ export function LoginDialog({ onClose }: { onClose: () => void }) {
       setSent(true)
       setCode('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(frenchError(e))
     } finally {
       setBusy(false)
     }
@@ -62,7 +63,7 @@ export function LoginDialog({ onClose }: { onClose: () => void }) {
       setPref('login-pending', null)
       close()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(frenchError(e))
       setBusy(false)
     }
   }
@@ -242,7 +243,7 @@ export function PublishDialog({ defaultName, onPublish, onClose }: { defaultName
       await onPublish(name.trim())
       onClose()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(frenchError(e))
       setBusy(false)
     }
   }
@@ -280,7 +281,7 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
   const refresh = () =>
     listMembers(treeId)
       .then(setMembers)
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e) => setError(frenchError(e)))
   useEffect(() => {
     refresh()
   }, [treeId]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -291,7 +292,7 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
     try {
       await fn()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(frenchError(e))
     } finally {
       setBusy(false)
     }
