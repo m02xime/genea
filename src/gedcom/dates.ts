@@ -23,6 +23,13 @@ const MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juill
 
 const REP_MONTHS = ['VEND', 'BRUM', 'FRIM', 'NIVO', 'PLUV', 'VENT', 'GERM', 'FLOR', 'PRAI', 'MESS', 'THER', 'FRUC', 'COMP']
 const REP_MONTHS_FR = ['vendémiaire', 'brumaire', 'frimaire', 'nivôse', 'pluviôse', 'ventôse', 'germinal', 'floréal', 'prairial', 'messidor', 'thermidor', 'fructidor', 'jour complémentaire']
+// Calendrier hébraïque (@#DHEBREW@ / HEBREW) : mois GEDCOM et noms français ; ADS = Adar II (années embolismiques)
+const HEB_MONTHS = ['TSH', 'CSH', 'KSL', 'TVT', 'SHV', 'ADR', 'ADS', 'NSN', 'IYR', 'SVN', 'TMZ', 'AAV', 'ELL']
+const HEB_MONTHS_FR = ['tichri', 'hechvan', 'kislev', 'tevet', 'chevat', 'adar', 'adar II', 'nissan', 'iyar', 'sivan', 'tamouz', 'av', 'eloul']
+// Mois hébraïques de l'année civile suivante (nissan → eloul tombent dans l'année grégorienne « an − 3760 »,
+// tichri → adar dans « an − 3761 ») : suffisant pour situer et trier la date
+const HEB_LATE = new Set(['NSN', 'IYR', 'SVN', 'TMZ', 'AAV', 'ELL'])
+
 // 1er vendémiaire de l'an N (calendrier grégorien), années sextiles III, VII, XI
 const REP_YEAR_START: Record<number, [number, number, number]> = {
   1: [1792, 9, 22], 2: [1793, 9, 22], 3: [1794, 9, 22], 4: [1795, 9, 23], 5: [1796, 9, 22],
@@ -43,7 +50,8 @@ function parseSimple(input: string): Simple | null {
   let s = input.trim()
   if (!s) return null
   let calendar = 'GREGORIAN'
-  const esc = /^@#D([A-Z ]+?)@\s*/i.exec(s)
+  // GEDCOM 5.5 : « @#DJULIAN@ 12 MAR 1700 » ; GEDCOM 7 : « JULIAN 12 MAR 1700 », « FRENCH_R 3 GERM 11 »
+  const esc = /^@#D([A-Z ]+?)@\s*/i.exec(s) ?? /^(GREGORIAN|JULIAN|FRENCH_R|HEBREW)\s+/i.exec(s)
   if (esc) {
     calendar = esc[1].trim().toUpperCase()
     s = s.slice(esc[0].length)
@@ -87,6 +95,23 @@ function parseSimple(input: string): Simple | null {
       return { text, year: gy, month: month ? gm : undefined, day: day ? gd : undefined }
     }
     return { text, year: 1791 + year }
+  }
+
+  if (calendar === 'HEBREW') {
+    let mo: string | undefined
+    for (const t of tokens) {
+      if (HEB_MONTHS.includes(t)) mo = t
+      else if (/^\d+$/.test(t)) {
+        if (!mo && day === undefined && tokens.length > 1 && tokens.indexOf(t) === 0) day = Number(t)
+        else year = Number(t)
+      }
+    }
+    if (year === undefined) return { text: input.trim() }
+    let text = `${year}`
+    if (mo) text = `${HEB_MONTHS_FR[HEB_MONTHS.indexOf(mo)]} ${text}`
+    if (day) text = `${day === 1 ? '1er' : day} ${text}`
+    // Équivalent grégorien approché (à un an près pour une année seule)
+    return { text: `${text} (calendrier hébraïque)`, year: year - (mo && HEB_LATE.has(mo) ? 3760 : 3761) }
   }
 
   for (const t of tokens) {

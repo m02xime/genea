@@ -46,6 +46,22 @@ export interface GEvent {
   citations: Citation[]
 }
 
+/** Rattachement d'une personne à une famille de parents (FAMC). */
+export interface ParentLink {
+  family: string
+  /** nature du lien quand elle n'est pas « de naissance » : adopted, foster, step, sealing… (PEDI, _FREL/_MREL) */
+  kind?: string
+}
+
+/** Relation hors filiation déclarée par ASSO : parrain, témoin, voisin… */
+export interface Association {
+  personId: string
+  /** rôle de personId vis-à-vis de la personne de la fiche, en clair (« parrain », « témoin ») */
+  role: string
+  /** événement concerné (« Baptême 1850 »), si l'ASSO y est rattachée */
+  context?: string
+}
+
 export interface Person {
   id: string
   given: string
@@ -60,6 +76,10 @@ export interface Person {
   occupations: string[]
   famc: string[]
   fams: string[]
+  /** nature de chaque famille de parents (naissance, adoption, famille d'accueil…) */
+  parentLinks: ParentLink[]
+  /** relations hors filiation (parrain, témoin…), déclarées sur cette personne ou sur l'autre */
+  associations: Association[]
   notes: string[]
   citations: Citation[]
   media: Media[]
@@ -126,9 +146,37 @@ export const EVENT_LABELS: Record<string, string> = {
   DSCR: 'Description', PROP: 'Propriété', SSN: 'N° de sécurité sociale', IDNO: 'Identifiant', NCHI: 'Nombre d’enfants',
   NMR: 'Nombre de mariages', FACT: 'Fait', EVEN: 'Événement', _MILT: 'Service militaire', _MIL: 'Service militaire',
   _MILI: 'Service militaire', _DEG: 'Diplôme', _ELEC: 'Élection', _MDCL: 'Médical', _HEIG: 'Taille', _WEIG: 'Poids',
+  CHRA: 'Baptême d’adulte', BAPL: 'Baptême (LDS)', CONL: 'Confirmation (LDS)', ENDL: 'Dotation (LDS)',
+  INIL: 'Initiation (LDS)', SLGC: 'Scellement aux parents (LDS)', SLGS: 'Scellement au conjoint (LDS)',
+  _DIV: 'Divorce', _SEPR: 'Séparation', _SEP: 'Séparation', _UNION: 'Union', _BIRF: 'Naissance', _FUN: 'Obsèques',
+  _DCAUSE: 'Cause du décès', _NAMS: 'Homonyme', _EMPLOY: 'Emploi', _EXCM: 'Excommunication',
 }
 
-const IGNORED_INDI = new Set(['NAME', 'SEX', 'FAMC', 'FAMS', 'NOTE', 'SOUR', 'OBJE', 'CHAN', 'RIN', 'REFN', '_UID', 'UID', 'RFN', 'AFN', 'SUBM', 'ASSO', 'ALIA', '_UPD', 'CREA', '_CREA'])
+/** Rôles ASSO (RELA en 5.5.1, ROLE en 7.0) et liens de filiation (PEDI, _FREL/_MREL), en français. */
+const ROLE_FR: Record<string, string> = {
+  GODP: 'parrain ou marraine', GODFATHER: 'parrain', GODMOTHER: 'marraine', GODPARENT: 'parrain ou marraine',
+  PARRAIN: 'parrain', MARRAINE: 'marraine', WITN: 'témoin', WITNESS: 'témoin', TEMOIN: 'témoin', 'TÉMOIN': 'témoin',
+  FRIEND: 'ami', NGHBR: 'voisin', NEIGHBOR: 'voisin', CLERGY: 'ecclésiastique', OFFICIATOR: 'officiant', PRIEST: 'prêtre',
+  NURSE: 'nourrice', MULTIPLE: 'naissance multiple (jumeau…)', FATH: 'père', MOTH: 'mère', PARENT: 'parent',
+  HUSB: 'époux', WIFE: 'épouse', SPOU: 'conjoint', CHIL: 'enfant', INFORMANT: 'déclarant', INFORMANT_: 'déclarant',
+  EMPLOYER: 'employeur', EMPLOYEE: 'employé', GUARDIAN: 'tuteur', TUTOR: 'tuteur', OTHER: 'autre relation',
+  ADOPTED: 'adoption', FOSTER: 'famille d’accueil', STEP: 'beau-parent', SEALING: 'scellement (LDS)', BIRTH: 'naissance',
+  NATURAL: 'naissance', BIOLOGICAL: 'naissance', PRIVATE: 'privé', UNKNOWN: 'lien inconnu', GUARDIANSHIP: 'tutelle',
+}
+export function roleLabel(raw: string): string {
+  const key = raw.trim().toUpperCase().replace(/\s+/g, '_')
+  return ROLE_FR[key] ?? raw.trim().toLowerCase()
+}
+/** PEDI « birth » (ou absent) et _FREL/_MREL « Natural » valent filiation de naissance. */
+const isBirthLink = (kind?: string) => !kind || /^(birth|natural|biological|naissance)$/i.test(kind)
+
+const IGNORED_INDI = new Set([
+  'NAME', 'SEX', 'FAMC', 'FAMS', 'NOTE', 'SNOTE', 'SOUR', 'OBJE', 'CHAN', 'RIN', 'REFN', '_UID', 'UID', 'RFN', 'AFN', 'SUBM',
+  'ASSO', 'ALIA', 'ANCI', 'DESI', 'RESN', 'EXID', 'NO', '_UPD', 'CREA', '_CREA',
+])
+
+/** Texte GEDCOM : « @@ » est l'échappement d'un « @ » littéral. */
+const unescapeAt = (s: string) => s.replace(/@@/g, '@')
 
 export function normalize(s: string): string {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/œ/g, 'oe').replace(/æ/g, 'ae').toLowerCase()
@@ -184,15 +232,17 @@ export function buildDatabase(roots: GNode[]): Database {
 
   for (const r of roots) {
     if (!r.xref) continue
-    if (r.tag === 'NOTE') noteRecords.set(r.xref, r.value)
+    if (r.tag === 'NOTE' || r.tag === 'SNOTE') noteRecords.set(r.xref, r.value)
     else if (r.tag === 'OBJE') {
       const file = child(r, 'FILE')
       if (file) objects.set(r.xref, { file: file.value.trim(), title: val(r, 'TITL') ?? val(file, 'TITL'), form: val(file, 'FORM') ?? val(r, 'FORM'), type: mediaType(r), primary: /^y/i.test(val(r, '_PRIM') ?? ''), record: r })
     }
   }
+  // NOTE en ligne ou pointeur vers une note partagée ; SNOTE : pointeur vers une note partagée (GEDCOM 7)
   const resolveNotes = (n: GNode) =>
-    children(n, 'NOTE')
-      .map((x) => (x.pointer ? noteRecords.get(x.pointer) ?? '' : x.value).trim())
+    n.children
+      .filter((x) => x.tag === 'NOTE' || x.tag === 'SNOTE')
+      .map((x) => unescapeAt((x.pointer ? noteRecords.get(x.pointer) ?? '' : x.value).trim()))
       .filter(Boolean)
 
   for (const r of roots) {
@@ -242,6 +292,14 @@ export function buildDatabase(roots: GNode[]): Database {
       })
       .filter((m): m is Media => !!m && !!m.file)
 
+  /** Date d'un événement, avec sa formulation libre éventuelle (GEDCOM 7 : DATE > PHRASE). */
+  const eventDate = (d: GNode | undefined): GDate | undefined => {
+    const phrase = val(d, 'PHRASE')
+    const date = parseDate(d?.value)
+    if (!phrase) return date
+    return date ? { ...date, text: `${date.text} (${phrase})` } : { raw: phrase, text: phrase, sort: 0, approx: true }
+  }
+
   const parseEvent = (n: GNode, owner: string): GEvent => {
     const type = val(n, 'TYPE')
     let label = EVENT_LABELS[n.tag] ?? n.tag.replace(/^_/, '').toLowerCase().replace(/^./, (c) => c.toUpperCase())
@@ -254,7 +312,7 @@ export function buildDatabase(roots: GNode[]): Database {
       tag: n.tag,
       label,
       type,
-      date: parseDate(val(n, 'DATE')),
+      date: eventDate(child(n, 'DATE')),
       place: val(n, 'PLAC'),
       coords: lat !== undefined && lon !== undefined && (lat || lon) ? [lat, lon] : undefined,
       value: n.value.trim() && n.value.trim() !== 'Y' ? n.value.trim() : undefined,
@@ -295,6 +353,10 @@ export function buildDatabase(roots: GNode[]): Database {
         occupations: [...new Set(events.filter((e) => e.tag === 'OCCU' && e.value).map((e) => e.value!))],
         famc: children(r, 'FAMC').map((c) => c.pointer!).filter(Boolean),
         fams: children(r, 'FAMS').map((c) => c.pointer!).filter(Boolean),
+        parentLinks: children(r, 'FAMC')
+          .filter((c) => c.pointer)
+          .map((c) => ({ family: c.pointer!, kind: val(c, 'PEDI') })),
+        associations: [],
         notes: resolveNotes(r),
         citations: citations(r, r.xref),
         media: media(r),
@@ -338,6 +400,55 @@ export function buildDatabase(roots: GNode[]): Database {
     for (const fid of p.famc) {
       const f = families.get(fid)
       if (f && !f.children.includes(p.id)) f.children.push(p.id)
+      if (!p.parentLinks.some((l) => l.family === fid)) p.parentLinks.push({ family: fid })
+    }
+    // Conjoint cité par INDI→FAMS mais absent de la famille (HUSB/WIFE manquant) : on le place dans la case libre
+    for (const fid of p.fams) {
+      const f = families.get(fid)
+      if (!f || f.husb === p.id || f.wife === p.id) continue
+      const husbFree = !f.husb || !persons.has(f.husb), wifeFree = !f.wife || !persons.has(f.wife)
+      if (husbFree && (p.sex !== 'F' || !wifeFree)) f.husb = p.id
+      else if (wifeFree) f.wife = p.id
+    }
+  }
+
+  // Nature du lien parent-enfant notée côté famille (Family Tree Maker, Ancestry : CHIL > _FREL / _MREL)
+  for (const f of families.values()) {
+    for (const ch of children(f.node, 'CHIL')) {
+      const kinds = [val(ch, '_FREL'), val(ch, '_MREL')].filter((k) => k && !isBirthLink(k))
+      const link = ch.pointer ? persons.get(ch.pointer)?.parentLinks.find((l) => l.family === f.id) : undefined
+      if (link && !link.kind && kinds.length) link.kind = kinds[0]
+    }
+  }
+
+  // Relations ASSO : sur la personne (« X est son parrain ») et, en retour, sur la personne citée (« parrain de Y »)
+  const associate = (p: Person, asso: GNode, context?: string) => {
+    const other = asso.pointer ? persons.get(asso.pointer) : undefined
+    if (!other || other.id === p.id) return
+    let role = roleLabel(val(asso, 'RELA') ?? val(asso, 'ROLE') ?? val(asso, 'TYPE') ?? 'relation')
+    // Rôle neutre précisé par le sexe de la personne citée
+    if (role === 'parrain ou marraine' && other.sex !== 'U') role = other.sex === 'M' ? 'parrain' : 'marraine'
+    p.associations.push({ personId: other.id, role, context })
+    // Vue depuis la personne citée : elle est le parrain de p → p est son filleul ; sinon « témoin pour »
+    const reverse = /^(parrain|marraine)/.test(role) ? (p.sex === 'M' ? 'filleul' : p.sex === 'F' ? 'filleule' : 'filleul ou filleule') : `${role} pour`
+    if (!other.associations.some((a) => a.personId === p.id && a.role === reverse && a.context === context))
+      other.associations.push({ personId: p.id, role: reverse, context })
+  }
+  const eventContext = (e: GEvent) => [e.label, yearLabel(e.date)].filter(Boolean).join(' ')
+  for (const p of persons.values()) {
+    children(p.node, 'ASSO').forEach((a) => associate(p, a))
+    // GEDCOM 7 (et certains logiciels) : ASSO dans un événement, avec son rôle (témoin du baptême…)
+    for (const e of p.events) children(e.node, 'ASSO').forEach((a) => associate(p, a, eventContext(e)))
+  }
+  // Témoins d'un mariage (ASSO sous l'événement du couple) : rattachés aux deux conjoints
+  for (const f of families.values()) {
+    for (const e of f.events) {
+      for (const a of children(e.node, 'ASSO')) {
+        for (const sid of [f.husb, f.wife]) {
+          const sp = sid ? persons.get(sid) : undefined
+          if (sp) associate(sp, a, eventContext(e))
+        }
+      }
     }
   }
   // Enfants triés par date de naissance
@@ -386,8 +497,10 @@ export function buildDatabase(roots: GNode[]): Database {
 
 // ——— Aides de navigation ———
 
+/** Famille de parents principale : celle de naissance quand la personne en a plusieurs (adoption, famille d'accueil…). */
 export function parentsOf(db: Database, p: Person) {
-  const f = p.famc.map((id) => db.families.get(id)).find(Boolean)
+  const birthLink = p.parentLinks.find((l) => isBirthLink(l.kind) && db.families.has(l.family))
+  const f = (birthLink ? db.families.get(birthLink.family) : undefined) ?? p.famc.map((id) => db.families.get(id)).find(Boolean)
   return {
     family: f,
     father: f?.husb ? db.persons.get(f.husb) : undefined,
@@ -395,10 +508,59 @@ export function parentsOf(db: Database, p: Person) {
   }
 }
 
+/**
+ * Frères et sœurs : d'abord ceux des mêmes parents (ordre de la famille), puis les demi-frères et demi-sœurs,
+ * enfants d'une autre union du père ou de la mère (triés par naissance).
+ */
+/** Autres familles de parents (adoptive, d'accueil, par remariage…), avec la nature du lien en clair. */
+export function otherParentsOf(db: Database, p: Person) {
+  const main = parentsOf(db, p).family
+  return p.parentLinks
+    .filter((l) => l.family !== main?.id && db.families.has(l.family))
+    .map((l) => {
+      const f = db.families.get(l.family)!
+      return {
+        family: f,
+        kind: l.kind ? roleLabel(l.kind) : 'autre famille',
+        father: f.husb ? db.persons.get(f.husb) : undefined,
+        mother: f.wife ? db.persons.get(f.wife) : undefined,
+      }
+    })
+}
+
 export function siblingsOf(db: Database, p: Person): Person[] {
   const ids = new Set<string>()
   for (const fid of p.famc) db.families.get(fid)?.children.forEach((c) => c !== p.id && ids.add(c))
-  return [...ids].map((id) => db.persons.get(id)!).filter(Boolean)
+  const full = [...ids].map((id) => db.persons.get(id)!).filter(Boolean)
+
+  const half: Person[] = []
+  for (const fid of p.famc) {
+    const f = db.families.get(fid)
+    for (const parentId of [f?.husb, f?.wife]) {
+      const parent = parentId ? db.persons.get(parentId) : undefined
+      for (const other of parent?.fams ?? []) {
+        if (p.famc.includes(other)) continue
+        for (const c of db.families.get(other)?.children ?? []) {
+          const s = db.persons.get(c)
+          if (s && c !== p.id && !ids.has(c)) {
+            ids.add(c)
+            half.push(s)
+          }
+        }
+      }
+    }
+  }
+  half.sort((a, b) => (a.birth?.date?.sort || 9e9) - (b.birth?.date?.sort || 9e9))
+  return [...full, ...half]
+}
+
+/** Demi-frère ou demi-sœur : parent commun (« father » ou « mother ») ; undefined si mêmes parents ou sans lien. */
+export function halfSiblingVia(db: Database, p: Person, s: Person): 'father' | 'mother' | undefined {
+  if (p.famc.some((f) => s.famc.includes(f))) return undefined
+  const mine = parentsOf(db, p), theirs = parentsOf(db, s)
+  if (mine.father && (mine.father === theirs.father || mine.father === theirs.mother)) return 'father'
+  if (mine.mother && (mine.mother === theirs.mother || mine.mother === theirs.father)) return 'mother'
+  return undefined
 }
 
 export function unionsOf(db: Database, p: Person) {
@@ -414,6 +576,99 @@ export function unionsOf(db: Database, p: Person) {
         children: f.children.map((c) => db.persons.get(c)).filter((c): c is Person => !!c),
       }
     })
+}
+
+export interface InLaw {
+  person: Person
+  /** lien en clair : « belle-mère · mère de Marie » */
+  hint: string
+}
+
+export interface InLawGroup {
+  title: string
+  items: InLaw[]
+}
+
+const bySex = (p: Person, m: string, f: string, u: string) => (p.sex === 'M' ? m : p.sex === 'F' ? f : u)
+const firstName = (p: Person) => p.given.split(/\s+/)[0] || fullName(p)
+
+/**
+ * Belle-famille d'une personne, déduite des familles (un GEDCOM ne l'enregistre jamais directement) :
+ * beaux-parents, conjoints des parents (remariage), beaux-frères et belles-sœurs, gendres et belles-filles.
+ * Une personne n'apparaît qu'une fois, et jamais si elle est déjà un proche direct (parent, frère ou sœur, conjoint, enfant).
+ */
+export function inLawsOf(db: Database, p: Person): InLawGroup[] {
+  const { father, mother } = parentsOf(db, p)
+  const siblings = siblingsOf(db, p)
+  const unions = unionsOf(db, p)
+  const spouses = unions.map((u) => u.spouse).filter((s): s is Person => !!s)
+  const kids = unions.flatMap((u) => u.children)
+
+  const seen = new Set<string>([p.id, ...[father, mother, ...siblings, ...spouses, ...kids].filter((x): x is Person => !!x).map((x) => x.id)])
+  const group = (title: string, list: [Person | undefined, string][]): InLawGroup => {
+    const items: InLaw[] = []
+    for (const [person, hint] of list) {
+      if (!person || seen.has(person.id)) continue
+      seen.add(person.id)
+      items.push({ person, hint })
+    }
+    return { title, items }
+  }
+  // Avec plusieurs conjoints, on précise de qui il s'agit
+  const of = (s: Person) => (spouses.length > 1 ? ` · par ${firstName(s)}` : '')
+
+  const parentsInLaw = group(
+    'Beaux-parents',
+    spouses.flatMap((s) => {
+      const pp = parentsOf(db, s)
+      return [
+        [pp.father, `beau-père${of(s)}`],
+        [pp.mother, `belle-mère${of(s)}`],
+      ] as [Person | undefined, string][]
+    }),
+  )
+
+  const stepParents = group(
+    'Conjoints des parents',
+    [father, mother]
+      .filter((par): par is Person => !!par)
+      .flatMap((par) =>
+        unionsOf(db, par)
+          .map((u) => u.spouse)
+          .filter((s): s is Person => !!s && s.id !== father?.id && s.id !== mother?.id)
+          .map((s) => [s, `${bySex(s, 'beau-père', 'belle-mère', 'beau-parent')} · ${bySex(s, 'époux', 'épouse', 'conjoint')} ${par === father ? 'du père' : 'de la mère'}`] as [Person, string]),
+      ),
+  )
+
+  const siblingsInLaw = group('Beaux-frères et belles-sœurs', [
+    ...spouses.flatMap((s) =>
+      siblingsOf(db, s).map(
+        (b) =>
+          [
+            b,
+            `${bySex(b, 'beau-frère', 'belle-sœur', 'beau-frère ou belle-sœur')} · ${halfSiblingVia(db, s, b) ? 'demi-' : ''}${bySex(b, 'frère', 'sœur', 'frère ou sœur')} de ${firstName(s)}`,
+          ] as [Person, string],
+      ),
+    ),
+    ...siblings.flatMap((b) =>
+      unionsOf(db, b)
+        .map((u) => u.spouse)
+        .filter((s): s is Person => !!s)
+        .map((s) => [s, `${bySex(s, 'beau-frère', 'belle-sœur', 'beau-frère ou belle-sœur')} · ${bySex(s, 'époux', 'épouse', 'conjoint')} de ${firstName(b)}`] as [Person, string]),
+    ),
+  ])
+
+  const childrenInLaw = group(
+    'Gendres et belles-filles',
+    kids.flatMap((c) =>
+      unionsOf(db, c)
+        .map((u) => u.spouse)
+        .filter((s): s is Person => !!s)
+        .map((s) => [s, `${bySex(s, 'gendre', 'belle-fille', 'conjoint d’un enfant')} · ${bySex(s, 'époux', 'épouse', 'conjoint')} de ${firstName(c)}`] as [Person, string]),
+    ),
+  )
+
+  return [parentsInLaw, stepParents, siblingsInLaw, childrenInLaw].filter((g) => g.items.length)
 }
 
 export function fullName(p: Person): string {

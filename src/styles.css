@@ -246,6 +246,9 @@ a.chip:hover { text-decoration: none; transform: translateY(-1px); box-shadow: v
 .card h3:first-of-type { margin-top: 0.2rem; }
 .union { margin-top: 0.4rem; padding-top: 0.2rem; }
 .union + .union { border-top: 1px dashed var(--line); }
+.inlaws { margin-top: 0.8rem; padding-top: 0.4rem; border-top: 1px solid var(--line); }
+.inlaws-title { margin-top: 0.4rem; }
+.chip-hint { color: var(--accent); }
 .union-date { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .date.approx { font-style: italic; }
 .place { color: inherit; border-bottom: 1px dotted var(--muted); }

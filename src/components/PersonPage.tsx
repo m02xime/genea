@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { unlinkChild, unlinkSpouse } from '../gedcom/edit'
-import { ageAt, fullName, parentsOf, siblingsOf, unionsOf, type Family, type GEvent, type Media, type Person } from '../gedcom/model'
+import { ageAt, fullName, halfSiblingVia, inLawsOf, otherParentsOf, parentsOf, roleLabel, siblingsOf, unionsOf, type Family, type GEvent, type Media, type Person } from '../gedcom/model'
 import { serialize, type GNode } from '../gedcom/parse'
 import { yearLabel } from '../gedcom/dates'
 import { useEditor } from '../editor'
@@ -28,10 +28,10 @@ type Dialog =
 const relLabel = (p: Person, m: string, f: string, u: string) => (p.sex === 'M' ? m : p.sex === 'F' ? f : u)
 
 /** Carte de personne avec bouton « détacher » au survol. */
-function RelChip({ p, onUnlink, title }: { p: Person; onUnlink: () => void; title: string }) {
+function RelChip({ p, onUnlink, title, hint }: { p: Person; onUnlink: () => void; title: string; hint?: string }) {
   return (
     <div className="relchip">
-      <PersonChip p={p} />
+      <PersonChip p={p} hint={hint} />
       <button type="button" className="unlink" title={title} onClick={onUnlink}>
         ✕
       </button>
@@ -96,11 +96,26 @@ export function PersonPage({ id }: { id: string }) {
       ),
     ]
 
-    return { parents, siblings, unions, timeline, gallery }
+    // Lien avec la famille de parents principale quand il n'est pas de naissance (seule une famille adoptive est connue…)
+    const mainKind = p.parentLinks.find((l) => l.family === parents.family?.id)?.kind
+    const associations = p.associations
+      .map((a) => ({ ...a, person: db.persons.get(a.personId) }))
+      .filter((a): a is typeof a & { person: Person } => !!a.person)
+    return {
+      parents,
+      parentKind: mainKind && !/^(birth|natural|biological)$/i.test(mainKind) ? roleLabel(mainKind) : undefined,
+      otherParents: otherParentsOf(db, p),
+      siblings,
+      unions,
+      inLaws: inLawsOf(db, p),
+      associations,
+      timeline,
+      gallery,
+    }
   }, [db, p])
 
   if (!p || !data) return <Empty>Personne introuvable ({id}).</Empty>
-  const { parents, siblings, unions, timeline, gallery } = data
+  const { parents, parentKind, otherParents, siblings, unions, inLaws, associations, timeline, gallery } = data
   const openMedia = (m: Media) => setViewer(gallery.findIndex((g) => g.m.node === m.node))
   const deathAge = p.death?.tag === 'DEAT' ? ageAt(p, p.death.date) : undefined
   const close = () => setDialog(null)
@@ -166,12 +181,12 @@ export function PersonPage({ id }: { id: string }) {
           <h3>Parents</h3>
           <div className="chips two">
             {parents.father ? (
-              <RelChip p={parents.father} title="Détacher ce père" onUnlink={() => unlinkParent(parents.father!)} />
+              <RelChip p={parents.father} hint={parentKind} title="Détacher ce père" onUnlink={() => unlinkParent(parents.father!)} />
             ) : (
               <AddButton onClick={() => setDialog({ type: 'add', relation: 'father' })}>Ajouter le père</AddButton>
             )}
             {parents.mother ? (
-              <RelChip p={parents.mother} title="Détacher cette mère" onUnlink={() => unlinkParent(parents.mother!)} />
+              <RelChip p={parents.mother} hint={parentKind} title="Détacher cette mère" onUnlink={() => unlinkParent(parents.mother!)} />
             ) : (
               <AddButton onClick={() => setDialog({ type: 'add', relation: 'mother' })}>Ajouter la mère</AddButton>
             )}
@@ -195,13 +210,30 @@ export function PersonPage({ id }: { id: string }) {
             </div>
           )}
 
+          {otherParents.map((o) => (
+            <div key={o.family.id}>
+              <h3>Autres parents ({o.kind})</h3>
+              <div className="chips two">
+                <PersonChip p={o.father} hint={o.father ? o.kind : 'Père inconnu'} />
+                <PersonChip p={o.mother} hint={o.mother ? o.kind : 'Mère inconnue'} />
+              </div>
+            </div>
+          ))}
+
           <h3>
             Frères et sœurs {siblings.length > 0 && `(${siblings.length})`}
           </h3>
           <div className="chips">
-            {siblings.map((s) => (
-              <PersonChip key={s.id} p={s} />
-            ))}
+            {siblings.map((s) => {
+              const via = halfSiblingVia(db, p, s)
+              return (
+                <PersonChip
+                  key={s.id}
+                  p={s}
+                  hint={via && `${relLabel(s, 'demi-frère', 'demi-sœur', 'demi-frère ou sœur')} · par ${via === 'father' ? 'le père' : 'la mère'}`}
+                />
+              )
+            })}
             <AddButton onClick={() => setDialog({ type: 'add', relation: 'sibling' })}>Frère / sœur</AddButton>
           </div>
 
@@ -239,6 +271,35 @@ export function PersonPage({ id }: { id: string }) {
             <AddButton onClick={() => setDialog({ type: 'add', relation: 'spouse' })}>{unions.length ? 'Autre union' : 'Conjoint'}</AddButton>
             {!unions.length && <AddButton onClick={() => setDialog({ type: 'add', relation: 'child' })}>Enfant (conjoint inconnu)</AddButton>}
           </div>
+
+          {associations.length > 0 && (
+            <div className="inlaws">
+              <h3 className="inlaws-title">Autres relations ({associations.length})</h3>
+              <div className="chips">
+                {associations.map((a, i) => (
+                  <PersonChip key={i} p={a.person} hint={[a.role, a.context].filter(Boolean).join(' · ')} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {inLaws.length > 0 && (
+            <div className="inlaws">
+              <h3 className="inlaws-title">Belle-famille</h3>
+              {inLaws.map((g) => (
+                <div key={g.title}>
+                  <h4>
+                    {g.title} ({g.items.length})
+                  </h4>
+                  <div className="chips">
+                    {g.items.map(({ person, hint }) => (
+                      <PersonChip key={person.id} p={person} hint={hint} />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="card">
