@@ -121,35 +121,38 @@ function viewsOf(db: Database, root: Person): PedView[] {
   return views
 }
 
-const ZOOMS = [0.5, 0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5]
+const ZOOM_MIN = 0.3
+const ZOOM_MAX = 2
+const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 1000) / 1000))
 
 /**
  * Déplacement « comme dans un canevas » : glisser avec la souris pour se déplacer,
- * Ctrl + molette (ou les boutons) pour zoomer autour du pointeur.
+ * molette (ou les boutons) pour zoomer et dézoomer autour du pointeur.
  */
 function useCanvas(resetKey: string) {
   const ref = useRef<HTMLDivElement>(null)
   const [zoom, setZoomState] = useState(() => {
     const z = Number(getPref('pedZoom'))
-    return ZOOMS.includes(z) ? z : 1
+    return z ? clampZoom(z) : 1
   })
   const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean; id: number } | null>(null)
   const swallowClick = useRef(false)
   // Point à garder immobile pendant un zoom (coordonnées dans la zone visible)
   const anchor = useRef<{ x: number; y: number; from: number } | null>(null)
 
-  const setZoom = (z: number, at?: { x: number; y: number }) => {
+  // Zoom courant lu par la molette : plusieurs crans arrivent avant le rendu suivant
+  const zoomNow = useRef(zoom)
+  const setZoom = (target: number, at?: { x: number; y: number }) => {
     const el = ref.current
-    if (!el || z === zoom) return
-    anchor.current = { ...(at ?? { x: el.clientWidth / 2, y: el.clientHeight / 2 }), from: zoom }
+    const z = clampZoom(target)
+    if (!el || z === zoomNow.current) return
+    // Si un zoom est déjà en attente de rendu, on garde son point de départ
+    anchor.current = { ...(at ?? { x: el.clientWidth / 2, y: el.clientHeight / 2 }), from: anchor.current?.from ?? zoomNow.current }
+    zoomNow.current = z
     setZoomState(z)
     setPref('pedZoom', z === 1 ? null : String(z))
   }
-  const step = (dir: 1 | -1, at?: { x: number; y: number }) => {
-    const i = ZOOMS.indexOf(zoom)
-    const next = ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, i + dir))]
-    setZoom(next, at)
-  }
+  const step = (dir: 1 | -1, at?: { x: number; y: number }) => setZoom(zoomNow.current * (dir > 0 ? 1.2 : 1 / 1.2), at)
 
   useLayoutEffect(() => {
     const el = ref.current, a = anchor.current
@@ -168,15 +171,35 @@ function useCanvas(resetKey: string) {
   }
   useLayoutEffect(center, [resetKey])
 
-  // Ctrl + molette : zoom (écouteur non passif pour empêcher le zoom de la page)
+  // Le canevas occupe tout le bas de la fenêtre : la page elle-même n'a pas à défiler
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const fit = () => {
+      const pageBottom = parseFloat(getComputedStyle(document.body).paddingBottom) || 0
+      const h = Math.floor(window.innerHeight - el.getBoundingClientRect().top - window.scrollY - pageBottom - 16)
+      el.style.height = `${Math.max(320, h)}px`
+    }
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(document.body)
+    window.addEventListener('resize', fit)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', fit)
+    }
+  }, [])
+
+  // Molette : zoom progressif autour du pointeur (écouteur non passif pour empêcher le défilement de la page)
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return
       e.preventDefault()
+      // deltaMode 1 = lignes (certaines souris), 0 = pixels ; pincement du pavé tactile = ctrlKey
+      const delta = e.deltaY * (e.deltaMode === 1 ? 33 : 1) * (e.ctrlKey ? 3 : 1)
       const b = el.getBoundingClientRect()
-      step(e.deltaY < 0 ? 1 : -1, { x: e.clientX - b.left, y: e.clientY - b.top })
+      setZoom(zoomNow.current * Math.exp(-delta * 0.0015), { x: e.clientX - b.left, y: e.clientY - b.top })
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
@@ -407,13 +430,13 @@ export function Pedigree({ id }: { id: string }) {
           ))}
         </div>
         <div className="seg" role="group" aria-label="Zoom">
-          <button onClick={() => canvas.step(-1)} disabled={canvas.zoom === ZOOMS[0]} title="Dézoomer (Ctrl + molette)">
+          <button onClick={() => canvas.step(-1)} disabled={canvas.zoom <= ZOOM_MIN} title="Dézoomer (molette)">
             −
           </button>
           <button onClick={() => canvas.setZoom(1)} title="Taille normale">
             {Math.round(canvas.zoom * 100)} %
           </button>
-          <button onClick={() => canvas.step(1)} disabled={canvas.zoom === ZOOMS[ZOOMS.length - 1]} title="Zoomer (Ctrl + molette)">
+          <button onClick={() => canvas.step(1)} disabled={canvas.zoom >= ZOOM_MAX} title="Zoomer (molette)">
             +
           </button>
           <button onClick={canvas.center} title="Revenir à la personne centrale">
@@ -442,7 +465,7 @@ export function Pedigree({ id }: { id: string }) {
         </div>
       )}
       <p className="muted small">
-        Glisser pour se déplacer · <kbd>Ctrl</kbd> + molette pour zoomer · clic sur une personne : l’arbre se centre sur elle · <b>Fiche</b> : ouvrir sa fiche · <kbd>↑</kbd> <kbd>↓</kbd> monter ou
+        Glisser pour se déplacer · molette pour zoomer ou dézoomer · clic sur une personne : l’arbre se centre sur elle · <b>Fiche</b> : ouvrir sa fiche · <kbd>↑</kbd> <kbd>↓</kbd> monter ou
         descendre d’une génération
       </p>
 
