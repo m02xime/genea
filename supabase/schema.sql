@@ -108,12 +108,14 @@ end
 $$;
 
 drop policy if exists "Lire ses arbres" on public.trees;
+-- Le propriétaire est reconnu directement sur la ligne : à la création d'un arbre, la fonction
+-- can_access_tree ne voit pas encore la ligne en cours d'insertion (INSERT … RETURNING serait refusé).
 create policy "Lire ses arbres" on public.trees
-  for select using (public.can_access_tree(id));
+  for select using (owner = auth.uid() or public.can_access_tree(id));
 
 drop policy if exists "Modifier ses arbres" on public.trees;
 create policy "Modifier ses arbres" on public.trees
-  for update using (public.can_access_tree(id)) with check (public.can_access_tree(id));
+  for update using (owner = auth.uid() or public.can_access_tree(id)) with check (owner = auth.uid() or public.can_access_tree(id));
 
 -- Personne ne peut changer le propriétaire d'un arbre
 create or replace function public.keep_tree_owner() returns trigger

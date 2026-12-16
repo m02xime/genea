@@ -1,5 +1,6 @@
 // Bibliothèque d'arbres : ceux de cet appareil et ceux du compte en ligne, réunis dans une seule liste.
 
+import { frenchError } from '../cloud/errors'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { NewPersonInput } from '../gedcom/edit'
 import type { Sex } from '../gedcom/model'
@@ -126,7 +127,7 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
   const refreshCloud = () =>
     listTrees()
       .then((l) => (setCloud(l), setCloudError(undefined)))
-      .catch((e) => setCloudError(e instanceof Error ? e.message : String(e)))
+      .catch((e) => setCloudError(frenchError(e)))
   useEffect(() => {
     if (user) refreshCloud()
     else setCloud(null)
@@ -162,7 +163,7 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
     try {
       await fn()
     } catch (e) {
-      setCloudError(e instanceof Error ? e.message : String(e))
+      setCloudError(frenchError(e))
     } finally {
       setBusy(undefined)
     }

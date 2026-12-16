@@ -1,5 +1,6 @@
 // Accès aux arbres et médias en ligne (table « trees » et bucket « media », voir supabase/schema.sql).
 
+import { frenchError } from './errors'
 import { supabase } from './supabase'
 
 export interface TreeSummary {
@@ -31,7 +32,7 @@ function client() {
 const SUMMARY = 'id, owner, owner_email, name, person_count, version, updated_at'
 
 const fail = (error: { message: string } | null) => {
-  if (error) throw new Error(error.message)
+  if (error) throw new Error(frenchError(error))
 }
 
 export async function listTrees(): Promise<TreeSummary[]> {

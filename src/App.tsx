@@ -10,6 +10,8 @@ import { Pedigree } from './components/Pedigree'
 import { PersonPage } from './components/PersonPage'
 import { Sidebar } from './components/Sidebar'
 import { Welcome } from './components/Welcome'
+import { ThemeDialog } from './components/ThemeDialog'
+import { applyAppearance, loadAppearance, saveAppearance, type Appearance } from './theme'
 import { AddTreeButtons, TreeLibrary, type LibraryActions } from './components/TreeLibrary'
 import { DbContext, Empty } from './components/common'
 import { decodeGedcom } from './gedcom/decode'
@@ -44,8 +46,6 @@ const TABS: [string, string][] = [
   ['sources', 'Sources'],
 ]
 
-type Theme = 'light' | 'dark' | 'auto'
-
 export function App() {
   const [db, setDb] = useState<Database | null>(null)
   const [meta, setMeta] = useState({ name: '', encoding: '' })
@@ -56,7 +56,8 @@ export function App() {
   const [error, setError] = useState<string>()
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
-  const [theme, setTheme] = useState<Theme>(() => (getPref('theme') as Theme) || 'auto')
+  const [appearance, setAppearance] = useState<Appearance>(loadAppearance)
+  const [themeOpen, setThemeOpen] = useState(false)
   const [lastPerson, setLastPerson] = useState<string>()
   const [adding, setAdding] = useState(false)
   const [exportChoice, setExportChoice] = useState<number | null>(null)
@@ -276,9 +277,14 @@ export function App() {
   }
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme === 'auto' ? '' : theme
-    setPref('theme', theme)
-  }, [theme])
+    applyAppearance(appearance)
+    saveAppearance(appearance)
+    // En mode automatique, suivre le passage clair/sombre du système (palettes comprises)
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const on = () => applyAppearance(appearance)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [appearance])
 
   // Mémorise la dernière personne consultée
   const currentId = PERSON_VIEWS.includes(route.view) ? route.arg ?? lastPerson : undefined
@@ -442,8 +448,6 @@ export function App() {
     default: page = <Dashboard fileName={meta.name} encoding={meta.encoding} homeId={lastPerson} onReimport={() => setReimport({})} />
   }
 
-  const nextTheme: Record<Theme, Theme> = { auto: 'dark', dark: 'light', light: 'auto' }
-
   return (
     <DbContext.Provider value={db}>
       <EditorContext.Provider value={editor}>
@@ -509,8 +513,8 @@ export function App() {
             onConflict={() => setConflictOpen(true)}
             onSignOut={handleSignOut}
           />
-          <button className="iconbtn" onClick={() => setTheme(nextTheme[theme])} title={`Thème : ${theme === 'auto' ? 'automatique' : theme === 'dark' ? 'sombre' : 'clair'}`}>
-            {theme === 'dark' ? '🌙' : theme === 'light' ? '☀️' : '🌓'}
+          <button className="iconbtn" onClick={() => setThemeOpen(true)} title="Apparence : thème, couleurs, fond d’écran">
+            🎨
           </button>
           <button className="iconbtn" onClick={() => setHelp(true)} title="Raccourcis clavier (?)">
             ⌨
@@ -621,6 +625,16 @@ export function App() {
             </div>
           ))}
         </div>
+        {themeOpen && (
+          <ThemeDialog
+            value={appearance}
+            onSave={(a) => {
+              setAppearance(a)
+              setThemeOpen(false)
+            }}
+            onClose={() => setThemeOpen(false)}
+          />
+        )}
         {help && (
           <div className="palette-backdrop" onMouseDown={() => setHelp(false)}>
             <div className="help-box" onMouseDown={(e) => e.stopPropagation()}>

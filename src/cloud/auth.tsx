@@ -2,6 +2,7 @@
 // Le lien ne fonctionne que dans le navigateur où il a été demandé (sécurité PKCE) ;
 // le code, lui, se saisit où l'on veut : il permet de lire l'e-mail sur un autre appareil.
 
+import { frenchError } from './errors'
 import type { Session, User } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { setPref } from '../storage'
@@ -121,5 +122,5 @@ function translateAuthError(message: string): string {
   if (/rate limit|too many/i.test(message)) return 'Trop de demandes : patientez quelques minutes avant de réessayer.'
   if (/invalid.*email/i.test(message)) return 'Adresse e-mail invalide.'
   if (/expired|invalid.*(otp|token)|token.*(invalid|expired)/i.test(message)) return 'Code incorrect ou expiré. Vérifiez-le, ou demandez un nouvel e-mail.'
-  return message
+  return frenchError(message)
 }
