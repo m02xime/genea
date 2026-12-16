@@ -760,7 +760,8 @@ p.welcome-cloud { text-align: center; }
 .ped-union:hover { text-decoration: underline; }
 
 /* Vue ascendante en canevas : glisser pour se déplacer, zoom */
-.ped-canvas { overflow: auto; height: calc(100vh - 290px); min-height: 360px; border: 1px solid var(--line); border-radius: 12px; padding: 16px 10px; cursor: grab; background: var(--bg); overscroll-behavior: contain; }
+.ped-canvas { overflow: auto; scrollbar-width: none; height: calc(100vh - 290px); min-height: 320px; border: 1px solid var(--line); border-radius: 12px; padding: 16px 10px; cursor: grab; background: var(--bg); overscroll-behavior: contain; }
 .ped-canvas .pedigree { width: max-content; min-width: 100%; box-sizing: border-box; }
+.ped-canvas::-webkit-scrollbar { display: none; }
 .ped-canvas.dragging { cursor: grabbing; user-select: none; }
 .ped-canvas.dragging .ped-box { pointer-events: none; }
