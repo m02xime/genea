@@ -24,12 +24,15 @@ function rememberPath(steps: [string, string][]) {
   }
 }
 
+/** « son épouse », « son époux », « son conjoint » */
+const relWord = (p: Person) => (p.sex === 'M' ? 'son époux' : p.sex === 'F' ? 'son épouse' : 'son conjoint')
+
 /** Case compacte d'un frère ou d'une sœur, dans la colonne de la personne centrale. */
-function SiblingBox({ p, half }: { p: Person; half: boolean }) {
+function SiblingBox({ p, half, onOpen }: { p: Person; half: boolean; onOpen: (id: string) => void }) {
   return (
     <div
       className={`ped-box ped-sibling ped-${p.sex}`}
-      onClick={() => go('arbre', p.id)}
+      onClick={() => onOpen(p.id)}
       title={`${fullName(p)} ${lifespan(p)}\n${p.sex === 'F' ? 'Sœur' : p.sex === 'M' ? 'Frère' : 'Frère ou sœur'}${half ? ' (demi)' : ''} — recentrer sur cette personne`}
     >
       <div className="ped-name">
@@ -43,18 +46,37 @@ function SiblingBox({ p, half }: { p: Person; half: boolean }) {
   )
 }
 
+/** « sang » : ascendance de la personne ; « alliance » : ascendance de son conjoint (sa belle-famille). */
+type Mode = 'sang' | 'alliance'
+
 /** Arbre d'ascendance en éventail horizontal (numérotation Sosa-Stradonitz). */
 export function Pedigree({ id }: { id: string }) {
   const db = useDb()
   const [gens, setGens] = useState(() => Number(getPref('gens')) || 4)
+  const [mode, setModeState] = useState<Mode>(() => (getPref('pedigreeMode') === 'alliance' ? 'alliance' : 'sang'))
+  const [spouseIdx, setSpouseIdx] = useState(0)
   const [showChildren, setShowChildren] = useState(false)
   const root = db.persons.get(id)
 
-  // sosa[n] : 1 = racine, 2n = père, 2n+1 = mère
+  const setMode = (m: Mode) => {
+    setModeState(m)
+    setPref('pedigreeMode', m === 'alliance' ? m : null)
+  }
+  // Belle-famille : l'arbre part du conjoint (choisi parmi les unions de la personne)
+  const spouses = root ? unionsOf(db, root).map((u) => u.spouse).filter((s): s is Person => !!s) : []
+  const spouse = mode === 'alliance' ? spouses[Math.min(spouseIdx, spouses.length - 1)] : undefined
+  const subject = spouse ?? root
+  /** Quitter la belle-famille pour l'ascendance par le sang d'un de ses membres. */
+  const goBlood = (personId: string) => {
+    if (spouse) setMode('sang')
+    go('arbre', personId)
+  }
+
+  // sosa[n] : 1 = racine (la personne, ou son conjoint en mode belle-famille), 2n = père, 2n+1 = mère
   const total = 2 ** gens
   const sosa: (Person | undefined)[] = new Array(total)
-  sosa[1] = root
-  for (let n = 1; root && n < total / 2; n++) {
+  sosa[1] = subject
+  for (let n = 1; subject && n < total / 2; n++) {
     const p = sosa[n]
     if (!p) continue
     const { father, mother } = parentsOf(db, p)
@@ -64,14 +86,14 @@ export function Pedigree({ id }: { id: string }) {
   const children = root ? unionsOf(db, root).flatMap((u) => u.children) : []
 
   // Fratrie : ordre de la famille (trié par naissance) ; les aînés au-dessus, les cadets en dessous
-  const family = root ? parentsOf(db, root).family : undefined
+  const family = subject ? parentsOf(db, subject).family : undefined
   const order = family?.children ?? []
-  const idx = root ? order.indexOf(root.id) : -1
+  const idx = subject ? order.indexOf(subject.id) : -1
   const full = new Set(order)
   const above = idx > 0 ? order.slice(0, idx).map((c) => db.persons.get(c)).filter((p): p is Person => !!p) : []
   const below = (idx >= 0 ? order.slice(idx + 1) : []).map((c) => db.persons.get(c)).filter((p): p is Person => !!p)
   // Demi-frères et sœurs (autre union d'un parent) : à la suite, en dessous
-  const half = root ? siblingsOf(db, root).filter((s) => !full.has(s.id)) : []
+  const half = subject ? siblingsOf(db, subject).filter((s) => !full.has(s.id)) : []
   const belowAll = [...below, ...half]
 
   // Génération suivante : l'enfant d'où l'on vient, sinon l'enfant unique
@@ -84,9 +106,9 @@ export function Pedigree({ id }: { id: string }) {
   }
   const goUp = () => {
     const parent = sosa[2] ?? sosa[3]
-    if (root && parent) {
-      rememberPath([[parent.id, root.id]])
-      go('arbre', parent.id)
+    if (subject && parent) {
+      rememberPath([[parent.id, subject.id]])
+      goBlood(parent.id)
     }
   }
 
@@ -107,7 +129,10 @@ export function Pedigree({ id }: { id: string }) {
     return () => window.removeEventListener('keydown', on)
   })
 
-  useEffect(() => setShowChildren(false), [id])
+  useEffect(() => {
+    setShowChildren(false)
+    setSpouseIdx(0)
+  }, [id])
 
   if (!root) return <Empty>Personne introuvable.</Empty>
 
@@ -130,14 +155,14 @@ export function Pedigree({ id }: { id: string }) {
       if (a && c) steps.push([a.id, c.id])
     }
     rememberPath(steps)
-    go('arbre', sosa[n]!.id)
+    goBlood(sosa[n]!.id)
   }
 
   const box = (p: Person, n: number, g: number) => (
     <div
       className={`ped-box ped-${p.sex} ${n === 1 ? 'ped-root' : ''} ${gens > 4 && g >= 4 ? 'compact' : ''}`}
       onClick={() => (n === 1 ? go('fiche', p.id) : climb(n))}
-      title={`${fullName(p)} ${lifespan(p)}\n${n === 1 ? 'Ouvrir la fiche' : 'Recentrer sur cette personne'}`}
+      title={`${fullName(p)} ${lifespan(p)}\n${n === 1 ? 'Ouvrir la fiche' : spouse ? 'Voir son ascendance (lien du sang)' : 'Recentrer sur cette personne'}`}
     >
       <div className="ped-name">
         <SexDot sex={p.sex} /> {p.given.split(' ')[0]} <b>{p.surname}</b>
@@ -154,8 +179,30 @@ export function Pedigree({ id }: { id: string }) {
     <div className="pedigree-page">
       <div className="toolbar">
         <h1>
-          Ascendance de {root.given} <span className="surname">{root.surname}</span>
+          {spouse ? 'Belle-famille de' : 'Ascendance de'} {root.given} <span className="surname">{root.surname}</span>
         </h1>
+        <div className="seg" role="group" aria-label="Lignée affichée">
+          <button className={!spouse ? 'on' : ''} onClick={() => setMode('sang')} title="Ascendance de la personne">
+            Lien du sang
+          </button>
+          <button
+            className={spouse ? 'on' : ''}
+            onClick={() => setMode('alliance')}
+            disabled={!spouses.length}
+            title={spouses.length ? 'Ascendance du conjoint : beaux-parents, leurs parents…' : 'Aucun conjoint connu'}
+          >
+            Belle-famille
+          </button>
+        </div>
+        {spouse && spouses.length > 1 && (
+          <select value={spouses.indexOf(spouse)} onChange={(e) => setSpouseIdx(Number(e.target.value))} aria-label="Conjoint">
+            {spouses.map((s, i) => (
+              <option key={s.id} value={i}>
+                {fullName(s)}
+              </option>
+            ))}
+          </select>
+        )}
         <div className="seg">
           <button onClick={goUp} disabled={!sosa[2] && !sosa[3]} title="Monter d’une génération (↑)">
             ↑ Parent
@@ -186,7 +233,17 @@ export function Pedigree({ id }: { id: string }) {
         </a>
       </div>
       <p className="muted small">
-        Cliquez sur une personne pour recentrer l’arbre sur elle · <kbd>↑</kbd> parent · <kbd>↓</kbd> une génération en avant
+        {spouse ? (
+          <>
+            Ascendance de {relWord(spouse)} <b>{fullName(spouse)}</b>
+            {' '}· cliquez sur une personne pour voir son ascendance par le sang
+          </>
+        ) : (
+          <>
+            Cliquez sur une personne pour recentrer l’arbre sur elle · <kbd>↑</kbd> parent · <kbd>↓</kbd> une génération en avant
+            {mode === 'alliance' && !spouses.length && ' · aucun conjoint connu : belle-famille indisponible'}
+          </>
+        )}
       </p>
 
       {children.length > 0 && (
@@ -218,13 +275,13 @@ export function Pedigree({ id }: { id: string }) {
                 <div className="ped-rootcol">
                   <div className="ped-sibs above">
                     {above.map((s) => (
-                      <SiblingBox key={s.id} p={s} half={false} />
+                      <SiblingBox key={s.id} p={s} half={false} onOpen={goBlood} />
                     ))}
                   </div>
                   {box(p, n, g)}
                   <div className="ped-sibs below">
                     {belowAll.map((s) => (
-                      <SiblingBox key={s.id} p={s} half={!full.has(s.id)} />
+                      <SiblingBox key={s.id} p={s} half={!full.has(s.id)} onOpen={goBlood} />
                     ))}
                   </div>
                 </div>

@@ -1,5 +1,5 @@
 // Décodage d'un fichier GEDCOM brut : détecte l'encodage (BOM, en-tête CHAR)
-// et gère UTF-8, UTF-16, ANSI (Windows-1252) et ANSEL.
+// et gère UTF-8, UTF-16, ANSI (Windows-1252), Macintosh (Mac Roman) et ANSEL.
 
 const ANSEL_SPECIAL: Record<number, string> = {
   0xa1: 'Ł', 0xa2: 'Ø', 0xa3: 'Đ', 0xa4: 'Þ', 0xa5: 'Æ', 0xa6: 'Œ', 0xa7: 'ʹ', 0xa8: '·',
@@ -69,5 +69,7 @@ export function decodeGedcom(buffer: ArrayBuffer): Decoded {
   // Beaucoup de logiciels déclarent ANSI alors que le fichier est en UTF-8 (et inversement) :
   // on tente toujours l'UTF-8 strict avant de retomber sur Windows-1252.
   if (utf8 !== null) return { text: utf8, encoding: 'UTF-8' }
+  // Anciens logiciels Mac (CHAR MACINTOSH) : jeu de caractères Mac Roman
+  if (/^MAC/.test(declared)) return { text: new TextDecoder('macintosh').decode(bytes), encoding: 'Macintosh' }
   return { text: new TextDecoder('windows-1252').decode(bytes), encoding: 'Windows-1252' }
 }
