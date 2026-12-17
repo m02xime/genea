@@ -31,7 +31,9 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 - Dates en français : qualificatifs (vers, avant, entre…), calendrier julien, calendrier républicain avec conversion grégorienne.
 - Fiche individuelle : parents, fratrie, unions et enfants, chronologie avec âges et événements des proches, notes, sources, médias, données GEDCOM brutes.
 - Ascendance (3 à 6 générations, numéros Sosa, recentrage au clic, fratrie dans la colonne de la personne centrale,
-  « ↑ Parent » / « ↓ Une génération en avant » qui redescend par le chemin emprunté, touches `↑` `↓`) et descendance dépliable.
+  « ↑ Parent » / « ↓ Une génération en avant » qui redescend par le chemin emprunté, touches `↑` `↓` ;
+  le Sosa 1 est la première personne du fichier GEDCOM : « ⤓ Sosa 1 » ou `Début` pour y revenir, et numéro Sosa
+  de la personne centrale par rapport à elle) et descendance dépliable.
 - Index des patronymes, des lieux et des sources (fiche de source avec auteur, dépôt d'archives, cote et documents joints) ; tableau de bord statistique.
 - Carte du monde des lieux (Leaflet), filtrable par naissances / mariages / décès. Les coordonnées du fichier (`MAP LATI/LONG`) sont utilisées si présentes ;
   sinon, sur demande, les lieux sont localisés via geo.api.gouv.fr (communes françaises, grâce au code INSEE ou postal) puis Nominatim/OpenStreetMap.

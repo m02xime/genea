@@ -25,29 +25,36 @@ function rememberPath(steps: [string, string][]) {
 }
 
 /**
- * Sosa 1 de la remontée en cours : en suivant le chemin de descente mémorisé depuis la personne
- * affichée, on retrouve la personne d'où l'on est parti, et le numéro Sosa de la personne affichée
- * par rapport à elle (2n = père, 2n+1 = mère).
+ * Sosa 1 de l'arbre : la première personne du fichier GEDCOM. Les GEDCOM (Filae notamment)
+ * n'ont pas de balise pour la désigner, mais placent en tête la personne racine de l'arbre.
  */
-function sosaOrigin(db: Database, id: string): { origin: Person; sosa: number } | undefined {
-  const down = readDown()
-  const chain: string[] = [id]
-  const seen = new Set(chain)
-  for (let cur = down[id]; cur && !seen.has(cur) && db.persons.has(cur); cur = down[cur]) {
-    // Le chemin n'est valable que si l'enfant retenu a bien la personne précédente pour parent
-    const { father, mother } = parentsOf(db, db.persons.get(cur)!)
-    const prev = chain[chain.length - 1]
-    if (father?.id !== prev && mother?.id !== prev) break
-    chain.push(cur)
-    seen.add(cur)
+function sosaRoot(db: Database): Person | undefined {
+  return db.persons.values().next().value
+}
+
+/**
+ * Numéro Sosa de chaque ancêtre du Sosa 1 (2n = père, 2n+1 = mère). Un ancêtre présent par
+ * plusieurs lignées (implexe) garde son plus petit numéro. BigInt : au-delà d'une cinquantaine
+ * de générations, les numéros dépassent la précision des nombres ordinaires.
+ */
+function sosaNumbers(db: Database, root: Person): Map<string, bigint> {
+  const nums = new Map<string, bigint>([[root.id, 1n]])
+  // Génération par génération, dans l'ordre croissant des numéros : la première fois
+  // qu'on rencontre quelqu'un, c'est avec son plus petit numéro.
+  let level: [Person, bigint][] = [[root, 1n]]
+  while (level.length) {
+    const next: [Person, bigint][] = []
+    for (const [p, n] of level) {
+      const { father, mother } = parentsOf(db, p)
+      for (const [parent, m] of [[father, 2n * n], [mother, 2n * n + 1n]] as const) {
+        if (!parent || nums.has(parent.id)) continue
+        nums.set(parent.id, m)
+        next.push([parent, m])
+      }
+    }
+    level = next
   }
-  if (chain.length < 2) return undefined
-  let sosa = 1
-  for (let i = chain.length - 1; i > 0; i--) {
-    const mother = parentsOf(db, db.persons.get(chain[i])!).mother
-    sosa = 2 * sosa + (mother?.id === chain[i - 1] ? 1 : 0)
-  }
-  return { origin: db.persons.get(chain[chain.length - 1])!, sosa }
+  return nums
 }
 
 /** « son épouse », « son époux », « son conjoint » */
@@ -329,9 +336,11 @@ export function Pedigree({ id }: { id: string }) {
     if (forward) go('arbre', forward.id)
     else if (children.length) setShowChildren(true)
   }
-  const origin = root ? sosaOrigin(db, root.id) : undefined
+  const sosa1 = sosaRoot(db)
+  const atSosa1 = !!root && root.id === sosa1?.id
+  const rootSosa = root && sosa1 && !atSosa1 ? sosaNumbers(db, sosa1).get(root.id) : undefined
   const goOrigin = () => {
-    if (origin) go('arbre', origin.origin.id)
+    if (sosa1 && !atSosa1) go('arbre', sosa1.id)
   }
   const goUp = () => {
     const parent = sosa[2] ?? sosa[3]
@@ -352,7 +361,7 @@ export function Pedigree({ id }: { id: string }) {
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
         goForward()
-      } else if (e.key === 'Home' && origin) {
+      } else if (e.key === 'Home' && sosa1 && !atSosa1) {
         e.preventDefault()
         goOrigin()
       }
@@ -437,9 +446,13 @@ export function Pedigree({ id }: { id: string }) {
         <h1>
           {spouse ? 'Belle-famille de' : 'Ascendance de'} {root.given} <span className="surname">{root.surname}</span>
         </h1>
-        {origin && (
-          <span className="muted small" title={`Numéro Sosa de ${fullName(root)} dans l’ascendance de ${fullName(origin.origin)}`}>
-            Sosa <span className="sosa">{origin.sosa}</span> de {short(origin.origin)}
+        {sosa1 && (atSosa1 || rootSosa !== undefined) && (
+          <span
+            className="muted small"
+            title={atSosa1 ? 'Première personne du fichier : racine de l’arbre' : `Numéro Sosa de ${fullName(root)} dans l’ascendance de ${fullName(sosa1)}`}
+          >
+            Sosa <span className="sosa">{atSosa1 ? '1' : rootSosa!.toLocaleString('fr-FR')}</span>
+            {atSosa1 ? ' · racine de l’arbre' : ` de ${short(sosa1)}`}
           </span>
         )}
         <div className="seg">
@@ -461,8 +474,12 @@ export function Pedigree({ id }: { id: string }) {
           </button>
           <button
             onClick={goOrigin}
-            disabled={!origin}
-            title={origin ? `Revenir au Sosa 1 : ${fullName(origin.origin)} (Début)` : 'Vous êtes déjà au Sosa 1'}
+            disabled={!sosa1 || atSosa1}
+            title={
+              sosa1 && !atSosa1
+                ? `Revenir au Sosa 1 : ${fullName(sosa1)}, première personne du fichier (Début)`
+                : 'Vous êtes au Sosa 1 de l’arbre'
+            }
           >
             ⤓ Sosa 1
           </button>
