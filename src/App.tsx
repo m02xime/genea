@@ -11,7 +11,9 @@ import { PersonPage } from './components/PersonPage'
 import { Sidebar } from './components/Sidebar'
 import { Welcome } from './components/Welcome'
 import { ThemeDialog } from './components/ThemeDialog'
-import { applyAppearance, loadAppearance, saveAppearance, type Appearance } from './theme'
+import { applyAppearance, loadAppearance, sameAppearance, saveAppearance, type Appearance } from './theme'
+import { pullAppearance, pushAppearance } from './cloud/appearance'
+import { frenchError } from './cloud/errors'
 import { AddTreeButtons, TreeLibrary, type LibraryActions } from './components/TreeLibrary'
 import { DbContext, Empty } from './components/common'
 import { decodeGedcom } from './gedcom/decode'
@@ -285,6 +287,40 @@ export function App() {
     mq.addEventListener('change', on)
     return () => mq.removeEventListener('change', on)
   }, [appearance])
+
+  // Apparence du compte : récupérée à la connexion et au retour sur l'onglet, envoyée si l'appareil est plus récent
+  const appearanceRef = useRef(appearance)
+  appearanceRef.current = appearance
+  useEffect(() => {
+    if (!user) return
+    let stopped = false
+    const syncLook = async () => {
+      try {
+        const local = appearanceRef.current
+        const { remote, localIsNewer } = await pullAppearance(local)
+        if (stopped) return
+        if (remote) setAppearance(remote)
+        else if (localIsNewer) await pushAppearance(local)
+      } catch {
+        /* hors ligne : l'apparence de l'appareil reste en place */
+      }
+    }
+    syncLook()
+    window.addEventListener('focus', syncLook)
+    return () => {
+      stopped = true
+      window.removeEventListener('focus', syncLook)
+    }
+  }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const saveLook = (a: Appearance) => {
+    if (sameAppearance(a, appearance)) return
+    const next = { ...a, updatedAt: Date.now() }
+    const previousImage = appearance.imageId
+    setAppearance(next)
+    if (user)
+      pushAppearance(next, previousImage).catch((e) => editor.toast(`Apparence non enregistrée dans le compte : ${frenchError(e)}`, { error: true }))
+  }
 
   // Mémorise la dernière personne consultée
   const currentId = PERSON_VIEWS.includes(route.view) ? route.arg ?? lastPerson : undefined
@@ -628,8 +664,9 @@ export function App() {
         {themeOpen && (
           <ThemeDialog
             value={appearance}
+            signedIn={!!user}
             onSave={(a) => {
-              setAppearance(a)
+              saveLook(a)
               setThemeOpen(false)
             }}
             onClose={() => setThemeOpen(false)}

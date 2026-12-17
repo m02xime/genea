@@ -7,6 +7,7 @@ import {
   isDarkMode,
   removeCustomImage,
   setCustomImage,
+  storeImage,
   type Appearance,
   type Mode,
 } from '../theme'
@@ -19,7 +20,17 @@ const MODES: [Mode, string][] = [
 ]
 
 /** Fenêtre « Apparence » : les choix s'appliquent en direct ; « Annuler » revient à l'état d'avant. */
-export function ThemeDialog({ value, onSave, onClose }: { value: Appearance; onSave: (a: Appearance) => void; onClose: () => void }) {
+export function ThemeDialog({
+  value,
+  signedIn,
+  onSave,
+  onClose,
+}: {
+  value: Appearance
+  signedIn: boolean
+  onSave: (a: Appearance) => void
+  onClose: () => void
+}) {
   const [draft, setDraft] = useState(value)
   const [image, setImage] = useState(customImage)
   const [busy, setBusy] = useState(false)
@@ -29,7 +40,13 @@ export function ThemeDialog({ value, onSave, onClose }: { value: Appearance; onS
 
   useEffect(() => applyAppearance(draft), [draft, image])
 
+  // Image d'avant l'ouverture, remise en place si l'on annule
+  const initialImage = useRef(customImage())
   const cancel = () => {
+    if (customImage() !== initialImage.current) {
+      if (initialImage.current) storeImage(initialImage.current)
+      else removeCustomImage()
+    }
     applyAppearance(value)
     onClose()
   }
@@ -39,9 +56,9 @@ export function ThemeDialog({ value, onSave, onClose }: { value: Appearance; onS
     setBusy(true)
     setError(undefined)
     try {
-      await setCustomImage(f)
+      const imageId = await setCustomImage(f)
       setImage(customImage())
-      set({ backdrop: 'image' })
+      set({ backdrop: 'image', imageId })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -127,7 +144,7 @@ export function ThemeDialog({ value, onSave, onClose }: { value: Appearance; onS
               onClick={() => {
                 removeCustomImage()
                 setImage(null)
-                if (draft.backdrop === 'image') set({ backdrop: 'aucun' })
+                set(draft.backdrop === 'image' ? { backdrop: 'aucun', imageId: undefined } : { imageId: undefined })
               }}
             >
               Retirer l’image
@@ -142,7 +159,9 @@ export function ThemeDialog({ value, onSave, onClose }: { value: Appearance; onS
         )}
         {error && <p className="error small">{error}</p>}
         <p className="muted small">
-          L’apparence est propre à cet appareil et à ce navigateur. L’image est réduite et enregistrée localement : elle n’est pas envoyée en ligne.
+          {signedIn
+            ? 'L’apparence est enregistrée dans votre compte : vous la retrouvez sur tous vos appareils (image comprise, réduite avant envoi).'
+            : 'L’apparence est enregistrée sur cet appareil. Connectez-vous pour la retrouver sur tous vos appareils.'}
         </p>
       </section>
     </Modal>
