@@ -3,7 +3,7 @@ import { addMedia, removeMedia, writeMedia } from '../gedcom/edit'
 import type { Crop, Database, Media } from '../gedcom/model'
 import type { GNode } from '../gedcom/parse'
 import { useEditor } from '../editor'
-import { baseName, formOf, isImage, isPdf, mediaPath, storeMedia, useMediaUrl } from '../media'
+import { baseName, canOpen, displayUrl, formOf, isImage, isPdf, mediaPath, releaseUrl, servedType, storeMedia, useMediaUrl } from '../media'
 import { Field, Modal } from './forms'
 
 const titleOf = (m: Media) => m.title || baseName(m.file)
@@ -140,7 +140,12 @@ export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[];
   }, [items.length, onClose])
 
   if (!m) return null
-  const img = isImage(m.file, m.form)
+  // Fichier local : son contenu réel décide de l'affichage (un cadre ne reçoit qu'un vrai PDF), pas l'étiquette du GEDCOM.
+  // Adresse web : seule l'étiquette est connue ; une URL data: n'est jamais chargée dans un cadre.
+  const type = url ? servedType(url) : undefined
+  const pdf = type ? type === 'application/pdf' : !!url && /^https?:/i.test(url) && isPdf(m.file, m.form)
+  const img = !pdf && (!!type?.startsWith('image/') || isImage(m.file, m.form))
+  const name = baseName(m.file)
   return (
     <div className="viewer" onMouseDown={onClose}>
       <div className="viewer-stage" onMouseDown={(e) => e.stopPropagation()}>
@@ -151,11 +156,12 @@ export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[];
           </div>
         ) : url && img ? (
           <img src={url} alt={titleOf(m)} />
-        ) : url && isPdf(m.file, m.form) ? (
+        ) : url && pdf ? (
           <iframe src={url} title={titleOf(m)} />
         ) : (
-          <a className="btn" href={url ?? undefined} target="_blank" rel="noreferrer" download={baseName(m.file)}>
-            📎 Ouvrir {baseName(m.file)}
+          // « download » ne vaut que pour un fichier local ; une adresse web s'ouvre dans un nouvel onglet
+          <a className="btn" href={url ?? undefined} target="_blank" rel="noreferrer" download={name}>
+            📎 {url && /^https?:/i.test(url) ? 'Ouvrir' : 'Télécharger'} {name}
           </a>
         )}
       </div>
@@ -174,11 +180,17 @@ export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[];
             ›
           </button>
         )}
-        {url && (
-          <a className="btn small" href={url} target="_blank" rel="noreferrer">
-            Ouvrir
-          </a>
-        )}
+        {url &&
+          (canOpen(url) ? (
+            <a className="btn small" href={url} target="_blank" rel="noreferrer">
+              Ouvrir
+            </a>
+          ) : (
+            // SVG, page web enregistrée, format inconnu : jamais ouvert comme une page dans l'application
+            <a className="btn small" href={url} target="_blank" rel="noreferrer" download={name} title="Ce type de fichier ne s’ouvre pas dans l’application">
+              Télécharger
+            </a>
+          ))}
         <button className="btn small" onClick={() => onEdit(m)}>
           ✎ Modifier
         </button>
@@ -382,10 +394,22 @@ function DraftThumb({ draft }: { draft: MediaDraft }) {
   const stored = useMediaUrl(draft.media?.file)
   const [local, setLocal] = useState<string>()
   useEffect(() => {
-    if (!draft.file) return
-    const u = URL.createObjectURL(draft.file)
-    setLocal(u)
-    return () => URL.revokeObjectURL(u)
+    const file = draft.file
+    if (!file) return
+    let alive = true
+    let made: string | undefined
+    displayUrl(file, file.name).then(
+      (u) => {
+        made = u
+        if (alive) setLocal(u)
+        else releaseUrl(u)
+      },
+      () => undefined, // fichier illisible : pas d'aperçu
+    )
+    return () => {
+      alive = false
+      if (made) releaseUrl(made)
+    }
   }, [draft.file])
   const url = local ?? stored
   const name = draft.file?.name ?? draft.media?.file ?? ''
