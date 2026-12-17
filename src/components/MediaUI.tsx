@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { addMedia, removeMedia, writeMedia } from '../gedcom/edit'
 import type { Crop, Database, Media } from '../gedcom/model'
 import type { GNode } from '../gedcom/parse'
@@ -124,20 +124,148 @@ export function Portrait({ media }: { media: Media[] }) {
 
 // ——— Visionneuse plein écran ———
 
+interface View {
+  /** agrandissement par rapport à l'image entière ajustée à l'écran (1 = entière) */
+  s: number
+  x: number
+  y: number
+}
+const FIT: View = { s: 1, x: 0, y: 0 }
+const STEP = 1.5
+
+/**
+ * Zoom et déplacement de l'image dans la visionneuse : molette, pincement, double-clic, glisser, touches + − 0.
+ * Le CSS ajuste l'image entière à l'écran ; l'agrandissement n'est qu'une transformation ajoutée par-dessus.
+ * @param key change à chaque nouvelle image : l'affichage revient alors à l'image entière
+ */
+function useZoom(key: unknown) {
+  const stage = useRef<HTMLDivElement | null>(null)
+  const image = useRef<HTMLImageElement | null>(null)
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const [mounted, setMounted] = useState(false)
+  const [view, setView] = useState(FIT)
+  /** taille de l'image ajustée, rapportée à sa taille réelle (pour afficher le pourcentage) */
+  const [fit, setFit] = useState(1)
+
+  // Ces fonctions ne lisent que des références : elles restent les mêmes d'un rendu à l'autre
+  const api = useMemo(() => {
+    /** taille réelle de l'image, en multiple de sa taille ajustée */
+    const real = () => {
+      const el = image.current
+      return el && el.offsetWidth && el.naturalWidth ? el.naturalWidth / el.offsetWidth : 1
+    }
+    // Jusqu'à 4 fois la taille réelle, pour lire une écriture fine
+    const limit = (scale: number) => Math.min(Math.max(8, real() * 4), Math.max(1, scale))
+    /** L'image agrandie ne peut pas être poussée hors de l'écran ; entière, elle reste centrée. */
+    const clamp = (v: View): View => {
+      const el = image.current
+      const box = stage.current
+      const scale = limit(v.s)
+      if (!el || !box || scale <= 1) return FIT
+      const mx = Math.max(0, (el.offsetWidth * scale - box.clientWidth) / 2)
+      const my = Math.max(0, (el.offsetHeight * scale - box.clientHeight) / 2)
+      return { s: scale, x: Math.min(mx, Math.max(-mx, v.x)), y: Math.min(my, Math.max(-my, v.y)) }
+    }
+    /** Agrandit ou réduit en gardant sous le pointeur le point visé (à défaut : le centre de l'écran). */
+    const zoomAt = (factor: number, clientX?: number, clientY?: number) =>
+      setView((v) => {
+        const box = stage.current
+        if (!box) return v
+        const r = box.getBoundingClientRect()
+        // position visée par rapport au centre de la scène, où l'image est centrée
+        const px = clientX === undefined ? 0 : clientX - (r.left + r.width / 2)
+        const py = clientY === undefined ? 0 : clientY - (r.top + r.height / 2)
+        const k = limit(v.s * factor) / v.s
+        return clamp({ s: v.s * k, x: px - (px - v.x) * k, y: py - (py - v.y) * k })
+      })
+    const move = (dx: number, dy: number) => setView((v) => clamp({ ...v, x: v.x + dx, y: v.y + dy }))
+    const measure = () => setFit(1 / real())
+    return { real, clamp, zoomAt, move, measure, reset: () => setView(FIT) }
+  }, [])
+
+  useEffect(() => {
+    setView(FIT)
+    pointers.current.clear()
+  }, [key])
+
+  useEffect(() => {
+    const box = stage.current
+    if (!box) return
+    // Écouteur non passif : la molette agrandit l'image au lieu de faire défiler la page
+    const onWheel = (e: WheelEvent) => {
+      if (!image.current) return
+      e.preventDefault()
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY
+      // ctrlKey : pincement sur un pavé tactile, aux déplacements bien plus petits
+      api.zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY)
+    }
+    const onResize = () => {
+      setView(api.clamp)
+      api.measure()
+    }
+    box.addEventListener('wheel', onWheel, { passive: false })
+    window.addEventListener('resize', onResize)
+    return () => {
+      box.removeEventListener('wheel', onWheel)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [api, mounted])
+
+  const handlers = {
+    onPointerDown: (e: React.PointerEvent<HTMLImageElement>) => {
+      e.currentTarget.setPointerCapture(e.pointerId)
+      pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLImageElement>) => {
+      const pts = pointers.current
+      const prev = pts.get(e.pointerId)
+      if (!prev) return
+      const dx = e.clientX - prev.x
+      const dy = e.clientY - prev.y
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (pts.size === 1) return api.move(dx, dy)
+      if (pts.size !== 2) return
+      // Pincement à deux doigts : agrandissement autour de leur milieu, qui entraîne aussi l'image
+      const other = [...pts].find(([id]) => id !== e.pointerId)![1]
+      const before = Math.hypot(prev.x - other.x, prev.y - other.y)
+      const after = Math.hypot(e.clientX - other.x, e.clientY - other.y)
+      if (before > 0) api.zoomAt(after / before, (e.clientX + other.x) / 2, (e.clientY + other.y) / 2)
+      api.move(dx / 2, dy / 2)
+    },
+    onPointerUp: (e: React.PointerEvent) => void pointers.current.delete(e.pointerId),
+    onPointerCancel: (e: React.PointerEvent) => void pointers.current.delete(e.pointerId),
+    // Double-clic : taille réelle (au moins le double), puis retour à l'image entière
+    onDoubleClick: (e: React.MouseEvent) => (view.s > 1 ? api.reset() : api.zoomAt(Math.max(2, api.real()), e.clientX, e.clientY)),
+    onLoad: api.measure,
+  }
+  const stageRef = useCallback((el: HTMLDivElement | null) => {
+    stage.current = el
+    setMounted(!!el)
+  }, [])
+  return { view, fit, stageRef, image, handlers, zoomAt: api.zoomAt, reset: api.reset }
+}
+
 export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[]; start: number; onClose: () => void; onEdit: (m: Media) => void }) {
   const [i, setI] = useState(start)
   const m = items[i]
   const url = useMediaUrl(m?.file)
+  const zoom = useZoom(`${i}|${url}`)
+  const { zoomAt, reset } = zoom
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-      else if (e.key === 'ArrowRight') setI((x) => (x + 1) % items.length)
+      if (e.key === 'Escape') return onClose()
+      // Saisie en cours dans une fenêtre ouverte par-dessus : les touches lui reviennent
+      if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select')) return
+      if (e.key === 'ArrowRight') setI((x) => (x + 1) % items.length)
       else if (e.key === 'ArrowLeft') setI((x) => (x - 1 + items.length) % items.length)
+      else if (e.key === '+' || e.key === '=') zoomAt(STEP)
+      else if (e.key === '-') zoomAt(1 / STEP)
+      else if (e.key === '0') reset()
     }
     window.addEventListener('keydown', on)
     return () => window.removeEventListener('keydown', on)
-  }, [items.length, onClose])
+  }, [items.length, onClose, zoomAt, reset])
 
   if (!m) return null
   // Fichier local : son contenu réel décide de l'affichage (un cadre ne reçoit qu'un vrai PDF), pas l'étiquette du GEDCOM.
@@ -148,14 +276,22 @@ export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[];
   const name = baseName(m.file)
   return (
     <div className="viewer" onMouseDown={onClose}>
-      <div className="viewer-stage" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="viewer-stage" ref={zoom.stageRef} onMouseDown={(e) => e.stopPropagation()}>
         {url === null ? (
           <div className="viewer-missing">
             ⚠ Fichier introuvable : <code>{m.file}</code>
             <p className="muted small">Importez l’archive .zip contenant les médias, ou ajoutez à nouveau le fichier.</p>
           </div>
         ) : url && img ? (
-          <img src={url} alt={titleOf(m)} />
+          <img
+            ref={zoom.image}
+            src={url}
+            alt={titleOf(m)}
+            draggable={false}
+            className={zoom.view.s > 1 ? 'zoomed' : undefined}
+            style={{ transform: `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.s})` }}
+            {...zoom.handlers}
+          />
         ) : url && pdf ? (
           <iframe src={url} title={titleOf(m)} />
         ) : (
@@ -179,6 +315,19 @@ export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[];
           <button className="iconbtn" onClick={() => setI((i + 1) % items.length)} title="Suivant (→)">
             ›
           </button>
+        )}
+        {url && img && (
+          <span className="viewer-zoom">
+            <button className="iconbtn" onClick={() => zoomAt(1 / STEP)} disabled={zoom.view.s <= 1} title="Réduire (touche −)">
+              −
+            </button>
+            <button className="viewer-zoom-level" onClick={reset} disabled={zoom.view.s <= 1} title="Pourcentage de la taille réelle — cliquer pour revoir l’image entière (touche 0)">
+              {Math.round(zoom.view.s * zoom.fit * 100)} %
+            </button>
+            <button className="iconbtn" onClick={() => zoomAt(STEP)} title="Agrandir (touche +, molette, pincement ou double-clic)">
+              +
+            </button>
+          </span>
         )}
         {url &&
           (canOpen(url) ? (

@@ -553,15 +553,32 @@ h1 .editbtn { font-size: 1.1rem; font-family: system-ui, sans-serif; }
 .media-edit-preview img { max-width: 100%; max-height: 240px; border-radius: 8px; }
 
 .viewer { position: fixed; inset: 0; z-index: 55; background: rgba(10, 10, 12, 0.92); display: flex; flex-direction: column; }
-.viewer-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 24px; }
-.viewer-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); }
+/* Rangée et colonne à la taille de la scène : sans elles, la rangée prend la hauteur de l'image, qui déborde
+   alors sous la barre (image coupée, titre illisible sur un document clair) */
+.viewer-stage { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 24px; overflow: hidden; }
+.viewer-stage img {
+  max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  cursor: zoom-in; touch-action: none; user-select: none; -webkit-user-drag: none;
+}
+.viewer-stage img.zoomed { cursor: grab; border-radius: 0; }
+.viewer-stage img.zoomed:active { cursor: grabbing; }
 .viewer-stage iframe { width: min(1000px, 100%); height: 100%; border: 0; background: #fff; border-radius: 4px; }
 .viewer-missing { color: #ddd; text-align: center; }
-.viewer-bar { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 16px 16px; color: #eee; flex-wrap: wrap; }
+.viewer-bar { position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 16px 16px; color: #eee; background: #0c0c0e; flex-wrap: wrap; }
+.viewer-zoom { display: inline-flex; align-items: center; }
+.viewer-zoom-level { background: none; border: 0; padding: 4px 2px; min-width: 3.6em; color: #eee; font: inherit; font-size: 0.82rem; font-variant-numeric: tabular-nums; cursor: pointer; }
+.viewer-zoom-level:disabled { color: #aaa; cursor: default; }
 .viewer-bar .iconbtn { color: #eee; font-size: 1.4rem; }
 .viewer-bar .iconbtn:hover { background: rgba(255, 255, 255, 0.1); border-color: transparent; }
 .viewer-title { font-weight: 600; }
 .viewer-bar .muted { color: #aaa; }
+@media (max-width: 600px) {
+  /* Téléphone : le titre sur sa propre ligne, les commandes sur une seule ; le zoom se fait au pincement ou au double appui */
+  .viewer-stage { padding: 8px; }
+  .viewer-bar { gap: 4px 6px; padding: 8px 8px 10px; }
+  .viewer-title { order: -1; flex-basis: 100%; text-align: center; font-size: 0.9rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .viewer-zoom .iconbtn { display: none; }
+}
 
 .export-box { display: flex; flex-direction: column; gap: 10px; }
 .export-box h2 { margin-bottom: 4px; }

@@ -44,7 +44,7 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
   Les balises non gérées par l'interface sont conservées telles quelles à l'export.
 - **Médias** : photos, scans d'actes et PDF par glisser-déposer sur la fiche (ou par URL), photo principale affichée en portrait,
   documents rattachés à chaque événement (scan d'acte, photo, PDF) avec type de document (acte de naissance, recensement, fiche matricule…,
-  proposé selon l'événement, écrit en `FORM > MEDI`), visionneuse plein écran (`←` `→`). Les fichiers sont stockés dans le navigateur (IndexedDB) et référencés dans le GEDCOM (`OBJE` / `FILE medias/…`).
+  proposé selon l'événement, écrit en `FORM > MEDI`), visionneuse plein écran (`←` `→`) où l'image s'affiche entière puis s'agrandit sur place : molette, pincement, double-clic pour la taille réelle, glisser pour se déplacer, `+` `−` `0`. Les fichiers sont stockés dans le navigateur (IndexedDB) et référencés dans le GEDCOM (`OBJE` / `FILE medias/…`).
   Import et export d'une archive `.zip` (arbre + médias ; `.gdz` pour un arbre GEDCOM 7) ; l'export `.ged` seul reste disponible pour Filae.
   Un fichier joint n'est jamais ouvert comme une page active dans l'application : un SVG est affiché en image,
   une page web enregistrée ou un format inconnu est proposé en téléchargement (seuls images, PDF, texte, son et vidéo s'ouvrent dans un onglet).
