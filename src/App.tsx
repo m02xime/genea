@@ -23,7 +23,7 @@ import { createPerson, freshHeader, type NewPersonInput } from './gedcom/edit'
 import { buildDatabase, parentsOf, parseGedcom, type Database } from './gedcom/model'
 import { makeNode, serializeAll } from './gedcom/parse'
 import { EditorContext, useEditorState } from './editor'
-import { isZip, readArchive, TREE_FILE } from './archive'
+import { isZip, NO_PERSON, readArchive, TREE_FILE } from './archive'
 import { setMediaTree } from './media'
 import { go, href, useRoute } from './router'
 import {
@@ -148,7 +148,7 @@ export function App() {
       .finally(() => setLoading(false))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Ajoute un arbre à la bibliothèque à partir d'un fichier .ged / .zip, puis l'ouvre. */
+  /** Ajoute un arbre à la bibliothèque à partir d'un fichier .ged / .zip / .gdz, puis l'ouvre. */
   const addTreeFromFile = async (fileName: string, buffer: ArrayBuffer) => {
     setLoading(true)
     setError(undefined)
@@ -165,7 +165,7 @@ export function App() {
       }
       const { text, encoding } = decodeGedcom(gedBuffer)
       const persons = parseGedcom(text).persons.size
-      if (!persons) throw new Error('Aucun individu trouvé : est-ce bien un fichier GEDCOM ?')
+      if (!persons) throw new Error(NO_PERSON)
       const rec: StoredTree = { id: newTreeId(), name: fileName.replace(TREE_FILE, ''), text, encoding, savedAt: Date.now(), persons }
       // Médias rangés directement sous le nouvel arbre (sans passer par la synchro de l'arbre précédent)
       for (const m of media) await putMedia(rec.id, m.path, m.blob)
@@ -338,7 +338,7 @@ export function App() {
     document.title = p ? `${p.given} ${p.surname} — Généa` : 'Généa — explorateur GEDCOM'
   }, [db, currentId])
 
-  // Déposer un .ged / .zip sur l'application ouverte propose de mettre l'arbre à jour
+  // Déposer un .ged / .zip / .gdz sur l'application ouverte propose de mettre l'arbre à jour
   // (les zones qui gèrent elles-mêmes le dépôt, comme les médias, marquent l'événement comme traité)
   useEffect(() => {
     if (!db) return

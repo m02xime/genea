@@ -3,9 +3,13 @@
 import { unzipSync } from 'fflate'
 import { mimeOfExt } from './gedcom/text'
 
-/** Extensions des fichiers d'arbre acceptés (GEDCOM seul, ou archive avec ses médias). */
+/** Extensions des fichiers d'arbre (GEDCOM seul, ou archive avec ses médias) : fichier déposé sur l'application, nom de l'arbre. */
 export const TREE_FILE = /\.(ged|gedcom|zip|gdz)$/i
-export const TREE_ACCEPT = '.ged,.gedcom,.zip,.gdz,text/plain,application/zip'
+// Les sélecteurs de fichier n'ont volontairement pas d'attribut `accept` : l'explorateur de fichiers du système
+// (surtout sur téléphone) grise les extensions qu'il ne connaît pas, comme .gdz ou .ged, et empêche de les choisir.
+// Le type du fichier est reconnu à son contenu (isZip), pas à son nom.
+
+export const NO_PERSON = 'Aucun individu trouvé : est-ce bien un fichier GEDCOM (.ged) ou une archive .zip / .gdz ?'
 
 export const isZip = (buffer: ArrayBuffer) => {
   const b = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength))
@@ -21,9 +25,14 @@ export interface Archive {
 
 /** @param archiveName nom du fichier d'archive : un GEDZIP contient toujours « gedcom.ged », qui ne dit rien de l'arbre */
 export function readArchive(buffer: ArrayBuffer, archiveName?: string): Archive {
-  const entries = unzipSync(new Uint8Array(buffer), {
-    filter: (f) => !f.name.endsWith('/') && !f.name.startsWith('__MACOSX/') && !/(^|\/)\./.test(f.name),
-  })
+  let entries: ReturnType<typeof unzipSync>
+  try {
+    entries = unzipSync(new Uint8Array(buffer), {
+      filter: (f) => !f.name.endsWith('/') && !f.name.startsWith('__MACOSX/') && !/(^|\/)\./.test(f.name),
+    })
+  } catch {
+    throw new Error('Archive illisible : le fichier .zip / .gdz est endommagé ou incomplet.')
+  }
   const names = Object.keys(entries)
   const geds = names.filter((n) => /\.(ged|gedcom)$/i.test(n))
   // GEDZIP : « gedcom.ged » à la racine ; sinon le fichier GEDCOM le moins enfoui dans l'archive

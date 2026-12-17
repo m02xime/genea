@@ -2,7 +2,7 @@
 // L'arbre garde son identité (et donc son lien avec le compte en ligne) ; l'opération est annulable (Ctrl+Z).
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { isZip, readArchive, TREE_ACCEPT } from '../archive'
+import { isZip, NO_PERSON, readArchive } from '../archive'
 import { decodeGedcom } from '../gedcom/decode'
 import { compareTrees, type Modified } from '../gedcom/compare'
 import { fullName, lifespan, parseGedcom, type Database, type Person } from '../gedcom/model'
@@ -30,7 +30,7 @@ async function readFile(file: File): Promise<Parsed> {
     media = archive.media
   }
   const db = parseGedcom(decodeGedcom(ged).text)
-  if (!db.persons.size) throw new Error('Aucun individu trouvé : est-ce bien un fichier GEDCOM ?')
+  if (!db.persons.size) throw new Error(NO_PERSON)
   return { fileName, db, media }
 }
 
@@ -182,10 +182,10 @@ export function ReimportDialog({ initialFile, onAddAsNew, onClose }: Props) {
           </span>
         ) : (
           <span>
-            📂 Glissez ici le nouveau <code>.ged</code> (ou <code>.zip</code>), ou <u>cliquez pour le choisir</u>
+            📂 Glissez ici le nouveau <code>.ged</code> (ou une archive <code>.zip</code> / <code>.gdz</code>), ou <u>cliquez pour le choisir</u>
           </span>
         )}
-        <input ref={input} type="file" accept={TREE_ACCEPT} hidden onChange={(e) => load(e.target.files?.[0])} />
+        <input ref={input} type="file" hidden onChange={(e) => load(e.target.files?.[0])} />
       </div>
       {error && <p className="error small">{error}</p>}
 

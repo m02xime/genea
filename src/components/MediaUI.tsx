@@ -280,7 +280,7 @@ export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[];
         {url === null ? (
           <div className="viewer-missing">
             ⚠ Fichier introuvable : <code>{m.file}</code>
-            <p className="muted small">Importez l’archive .zip contenant les médias, ou ajoutez à nouveau le fichier.</p>
+            <p className="muted small">Importez l’archive .zip ou .gdz contenant les médias, ou ajoutez à nouveau le fichier.</p>
           </div>
         ) : url && img ? (
           <img

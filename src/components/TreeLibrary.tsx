@@ -1,6 +1,5 @@
 // Bibliothèque d'arbres : ceux de cet appareil et ceux du compte en ligne, réunis dans une seule liste.
 
-import { TREE_ACCEPT } from '../archive'
 import { frenchError } from '../cloud/errors'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { NewPersonInput } from '../gedcom/edit'
@@ -45,7 +44,7 @@ export function AddTreeButtons({ actions, compact }: { actions: LibraryActions; 
   return (
     <div className="tree-add">
       <button className={`btn ${compact ? 'small' : 'primary'}`} onClick={() => input.current?.click()}>
-        ＋ Ajouter un arbre (.ged / .zip)
+        ＋ Ajouter un arbre (.ged / .zip / .gdz)
       </button>
       <button className={`btn ${compact ? 'small' : ''}`} onClick={() => setCreating(true)}>
         ＋ Nouvel arbre vide
@@ -53,7 +52,6 @@ export function AddTreeButtons({ actions, compact }: { actions: LibraryActions; 
       <input
         ref={input}
         type="file"
-        accept={TREE_ACCEPT}
         hidden
         onChange={(e) => {
           const f = e.target.files?.[0]
