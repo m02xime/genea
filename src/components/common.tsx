@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react'
-import { fullName, lifespan, splitPlace, type Citation, type Database, type GEvent, type Person } from '../gedcom/model'
+import { fullName, lifespan, splitPlace, type Database, type GEvent, type Person } from '../gedcom/model'
 import { href } from '../router'
 
 export const DbContext = createContext<Database | null>(null)
@@ -61,22 +61,6 @@ export function EventLine({ e }: { e: GEvent }) {
         </>
       )}
     </>
-  )
-}
-
-export function Citations({ list }: { list: Citation[] }) {
-  if (!list.length) return null
-  return (
-    <ul className="citations">
-      {list.map((c, i) => (
-        <li key={i}>
-          <span className="cite-icon">📜</span>
-          {c.sourceId ? <a href={href('sources', c.sourceId)}>{c.title ?? c.sourceId}</a> : <span>{c.title ?? 'Source'}</span>}
-          {c.page && <span className="muted"> — {c.page}</span>}
-          {c.text && <blockquote>{c.text}</blockquote>}
-        </li>
-      ))}
-    </ul>
   )
 }
 

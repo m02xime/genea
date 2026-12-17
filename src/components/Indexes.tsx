@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
-import { fullName, lifespan, normalize, splitPlace } from '../gedcom/model'
+import { fullName, lifespan, normalize, splitPlace, type Media } from '../gedcom/model'
 import { deleteSource } from '../gedcom/edit'
 import { useEditor } from '../editor'
 import { go, href } from '../router'
 import { Empty, EventLine, PersonChip, SexDot, useDb } from './common'
 import { SourceDialog } from './EditDialogs'
+import { MediaDialog, MediaThumb, MediaViewer } from './MediaUI'
 
 type Sort = 'alpha' | 'count'
 
@@ -190,6 +191,9 @@ export function Sources({ id }: { id?: string }) {
   const editor = useEditor()
   const [q, setQ] = useState('')
   const [editing, setEditing] = useState<'new' | 'edit' | null>(null)
+  const [viewer, setViewer] = useState<number | null>(null)
+  /** document de la source en cours de modification, ou 'new' pour un ajout */
+  const [doc, setDoc] = useState<Media | 'new' | null>(null)
 
   if (id !== undefined) {
     const s = db.sources.get(id)
@@ -221,8 +225,35 @@ export function Sources({ id }: { id?: string }) {
         </div>
         {editing === 'edit' && <SourceDialog source={s} onClose={() => setEditing(null)} />}
         <section className="card">
+          {s.abbreviation && <p className="muted">Titre abrégé : {s.abbreviation}</p>}
           {s.author && <p>Auteur : {s.author}</p>}
+          {s.agency && <p>Organisme : {s.agency}</p>}
           {s.publication && <p>Publication : {s.publication}</p>}
+          {s.coverage.length > 0 && <p>Couvre : {s.coverage.join(' ; ')}</p>}
+          {s.repositories.map((r, i) => (
+            <div className="repo" key={i}>
+              <p>
+                🏛 Conservée {r.name ? <>à : <b>{r.name}</b></> : 'dans un dépôt non précisé'}
+                {r.callNumbers.length > 0 && <> — cote {r.callNumbers.join(', ')}</>}
+              </p>
+              {(r.address || r.web) && (
+                <p className="muted small">
+                  {r.address}
+                  {r.address && r.web && ' · '}
+                  {r.web && (
+                    <a href={/^https?:\/\//i.test(r.web) ? r.web : `https://${r.web}`} target="_blank" rel="noreferrer">
+                      {r.web}
+                    </a>
+                  )}
+                </p>
+              )}
+              {r.notes.map((n, k) => (
+                <p className="note" key={k}>
+                  {n}
+                </p>
+              ))}
+            </div>
+          ))}
           {s.text && <blockquote>{s.text}</blockquote>}
           {s.notes.map((n, i) => (
             <p className="note" key={i}>
@@ -230,6 +261,35 @@ export function Sources({ id }: { id?: string }) {
             </p>
           ))}
         </section>
+        <section className="card">
+          <div className="card-head">
+            <h2>Documents {s.media.length > 0 && <span className="muted">({s.media.length})</span>}</h2>
+            <button type="button" className="btn small" onClick={() => setDoc('new')}>
+              + Photo / document
+            </button>
+          </div>
+          {s.media.length ? (
+            <div className="media-grid">
+              {s.media.map((m, i) => (
+                <MediaThumb key={i} media={m} onClick={() => setViewer(i)} />
+              ))}
+            </div>
+          ) : (
+            <p className="muted small">Aucun document joint à cette source (couverture du registre, page de titre…).</p>
+          )}
+        </section>
+        {viewer !== null && (
+          <MediaViewer
+            items={s.media}
+            start={viewer}
+            onClose={() => setViewer(null)}
+            onEdit={(m) => {
+              setViewer(null)
+              setDoc(m)
+            }}
+          />
+        )}
+        {doc && <MediaDialog owner={s.node} media={doc === 'new' ? undefined : doc} defaultType="Autre document" onClose={() => setDoc(null)} />}
         <h2>Citée par</h2>
         <div className="chips grid">
           {owners.map((o) => {

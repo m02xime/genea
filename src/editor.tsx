@@ -149,21 +149,22 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
     async (kind: 'ged' | 'zip' = 'ged') => {
       const current = dbRef.current
       if (!current) return
-      const base = fileName.replace(/\.(ged|gedcom|zip)$/i, '') || 'arbre'
+      const base = fileName.replace(/\.(ged|gedcom|zip|gdz)$/i, '') || 'arbre'
       const text = serializeAll(prepareExport(current.roots))
       let blob: Blob
       let name: string
       let message = 'Fichier .ged exporté'
       if (kind === 'zip') {
         const files = await localMedia()
-        const zip: Zippable = { [`${base}.ged`]: strToU8(text) }
+        // GEDCOM 7 : archive GEDZIP (.gdz), dont le fichier GEDCOM s'appelle toujours « gedcom.ged »
+        const zip: Zippable = { [current.v7 ? 'gedcom.ged' : `${base}.ged`]: strToU8(text) }
         for (const { path, blob: b } of files) {
           // Chemin relatif dans l'archive, identique à celui écrit dans le GEDCOM
           const entry = path.replace(/\\/g, '/').replace(/^([a-z]:)?\/+/i, '')
           zip[entry] = [new Uint8Array(await b.arrayBuffer()), { level: 0 }]
         }
         blob = new Blob([zipSync(zip)], { type: 'application/zip' })
-        name = `${base}.zip`
+        name = `${base}.${current.v7 ? 'gdz' : 'zip'}`
         message = `Archive exportée : arbre + ${files.length} média${files.length > 1 ? 's' : ''}`
       } else {
         blob = new Blob([text], { type: 'text/plain;charset=utf-8' })

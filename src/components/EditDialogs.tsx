@@ -18,8 +18,19 @@ function resolveCitations(db: Database, list: CitationInput[]): CitationInput[] 
   return list.map((c) => (c.sourceId.startsWith(NEW_SOURCE) ? { ...c, sourceId: writeSource(db, { title: c.sourceId.slice(NEW_SOURCE.length) }) } : c))
 }
 
+/** Toutes les citations sont reprises, y compris celles sans fiche de source (texte libre, @VOID@), pour être conservées à l'enregistrement. */
 const toInputs = (list: Citation[]): CitationInput[] =>
-  list.filter((c) => c.sourceId).map((c) => ({ sourceId: c.sourceId!, page: c.page, text: c.text, quality: c.quality }))
+  list.map((c) => ({
+    node: c.node,
+    sourceId: c.sourceId ?? '',
+    label: c.sourceId ? undefined : c.title ?? 'Source sans fiche',
+    page: c.page,
+    text: c.text,
+    quality: c.quality,
+  }))
+
+/** Notes saisies dans un seul champ : tant que le texte n'a pas changé, la liste d'origine est rendue telle quelle. */
+const notesFromField = (text: string, original: string[]) => (text === original.join('\n\n') ? original : text.trim() ? [text] : [])
 
 function SexChoice({ value, onChange }: { value: Sex; onChange: (s: Sex) => void }) {
   return (
@@ -118,12 +129,12 @@ export function EventDialog({ owner, kind, event, defaultTag, onClose }: EventDi
         date: toGedcomDate(date).gedcom,
         place,
         cause: tag === 'DEAT' ? cause : undefined,
-        notes: note.trim() ? [note] : [],
+        notes: notesFromField(note, event?.notes ?? []),
         citations: resolveCitations(db, citations),
       }
-      const node = event ? event.node : addEvent(owner, input)
-      if (event) writeEvent(node, input)
-      applyDrafts(node, stored)
+      const node = event ? event.node : addEvent(db, owner, input)
+      if (event) writeEvent(db, node, input)
+      applyDrafts(db, node, stored)
     })
     onClose()
   }
@@ -202,7 +213,7 @@ export function NotesDialog({ owner, notes, onClose }: { owner: GNode; notes: st
   const editor = useEditor()
   const [list, setList] = useState(notes.length ? notes : [''])
   const save = () => {
-    editor.apply('Notes enregistrées', () => writeNotes(owner, list))
+    editor.apply('Notes enregistrées', (db) => writeNotes(db, owner, list))
     onClose()
   }
   return (
@@ -230,7 +241,7 @@ export function CitationsDialog({ owner, citations, onClose }: { owner: GNode; c
   const editor = useEditor()
   const [list, setList] = useState(toInputs(citations))
   const save = () => {
-    editor.apply('Sources enregistrées', (db) => writeCitations(owner, resolveCitations(db, list)))
+    editor.apply('Sources enregistrées', (db) => writeCitations(db, owner, resolveCitations(db, list)))
     onClose()
   }
   return (
@@ -375,7 +386,9 @@ export function SourceDialog({ source, onClose }: { source?: Source; onClose: ()
 
   const save = () => {
     if (!title.trim()) return
-    const id = editor.apply(source ? 'Source modifiée' : 'Source créée', (db) => writeSource(db, { title, author, publication, text, note }, source?.id))
+    const id = editor.apply(source ? 'Source modifiée' : 'Source créée', (db) =>
+      writeSource(db, { title, author, publication, text, notes: notesFromField(note, source?.notes ?? []) }, source?.id),
+    )
     onClose()
     if (id && !source) go('sources', id)
   }

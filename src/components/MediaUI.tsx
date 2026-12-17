@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { addMedia, removeMedia, writeMedia } from '../gedcom/edit'
-import type { Media } from '../gedcom/model'
+import type { Crop, Database, Media } from '../gedcom/model'
 import type { GNode } from '../gedcom/parse'
 import { useEditor } from '../editor'
 import { baseName, formOf, isImage, isPdf, mediaPath, storeMedia, useMediaUrl } from '../media'
@@ -43,9 +43,53 @@ export function DocTypeSelect({ value, onChange, className }: { value: string; o
 
 // ——— Vignette ———
 
+/**
+ * Image recadrée sur la zone indiquée par le fichier (lien OBJE > CROP, GEDCOM 7) : visage d'une photo de groupe,
+ * acte dans une page de registre. Rend l'image entière sans cadrage, ou si le recadrage est impossible (image distante protégée).
+ */
+function useCropped(url: string | null | undefined, crop?: Crop): string | null | undefined {
+  const [done, setDone] = useState<{ key: string; url?: string }>()
+  const key = url && crop ? `${url}|${crop.left},${crop.top},${crop.width},${crop.height}` : ''
+  useEffect(() => {
+    if (!url || !crop) return
+    let alive = true
+    let made: string | undefined
+    const fail = () => alive && setDone({ key })
+    const img = new Image()
+    if (!/^(blob:|data:)/.test(url)) img.crossOrigin = 'anonymous'
+    img.onerror = fail
+    img.onload = () => {
+      const w = Math.min(crop.width ?? Infinity, img.naturalWidth - crop.left)
+      const h = Math.min(crop.height ?? Infinity, img.naturalHeight - crop.top)
+      if (!(w > 0 && h > 0)) return fail()
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        canvas.getContext('2d')!.drawImage(img, crop.left, crop.top, w, h, 0, 0, w, h)
+        canvas.toBlob((b) => {
+          if (!b || !alive) return fail()
+          made = URL.createObjectURL(b)
+          setDone({ key, url: made })
+        })
+      } catch {
+        fail()
+      }
+    }
+    img.src = url
+    return () => {
+      alive = false
+      if (made) URL.revokeObjectURL(made)
+    }
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!key) return url
+  // tant que le recadrage n'est pas prêt, rien n'est affiché (évite de montrer l'image entière un instant)
+  return done?.key === key ? done.url ?? url : undefined
+}
+
 export function MediaThumb({ media, onClick, context, small }: { media: Media; onClick: () => void; context?: string; small?: boolean }) {
-  const url = useMediaUrl(media.file)
   const img = isImage(media.file, media.form)
+  const url = useCropped(useMediaUrl(media.file), img ? media.crop : undefined)
   return (
     <button
       type="button"
@@ -74,7 +118,7 @@ export function MediaThumb({ media, onClick, context, small }: { media: Media; o
 export function Portrait({ media }: { media: Media[] }) {
   const images = media.filter((m) => isImage(m.file, m.form))
   const pick = images.find((m) => m.primary) ?? images[0]
-  const url = useMediaUrl(pick?.file)
+  const url = useCropped(useMediaUrl(pick?.file), pick?.crop)
   return url ? <img className="portrait" src={url} alt="" /> : null
 }
 
@@ -180,7 +224,7 @@ export function MediaDialog({ owner, media, initialFiles, defaultType, onClose }
 
   const save = async () => {
     if (media) {
-      editor.apply('Média modifié', () => writeMedia(owner, media.node!, media.record, { title, primary, type }))
+      editor.apply('Média modifié', (db) => writeMedia(db, owner, media, { title, primary, type }))
       onClose()
       return
     }
@@ -195,17 +239,18 @@ export function MediaDialog({ owner, media, initialFiles, defaultType, onClose }
         stored.push({ path, file: f })
       }
       const n = stored.length + (url.trim() ? 1 : 0)
-      editor.apply(n > 1 ? `${n} médias ajoutés` : 'Média ajouté', () => {
+      editor.apply(n > 1 ? `${n} médias ajoutés` : 'Média ajouté', (db) => {
         stored.forEach(({ path, file }, i) =>
-          addMedia(owner, {
+          addMedia(db, owner, {
             file: path,
             form: formOf(file.name, file.type),
+            mime: file.type,
             title: single ? title : file.name.replace(/\.[^.]+$/, ''),
             primary: primary && i === 0,
             type,
           }),
         )
-        if (url.trim()) addMedia(owner, { file: url.trim(), form: formOf(baseName(url.trim())), title, type, primary: primary && !stored.length })
+        if (url.trim()) addMedia(db, owner, { file: url.trim(), form: formOf(baseName(url.trim())), title, type, primary: primary && !stored.length })
       })
       onClose()
     } catch (e) {
@@ -216,7 +261,7 @@ export function MediaDialog({ owner, media, initialFiles, defaultType, onClose }
 
   const remove = () => {
     if (!media?.node) return
-    editor.apply('Média retiré', () => removeMedia(owner, media.node!))
+    editor.apply('Média retiré', (db) => removeMedia(db, owner, media.node!))
     onClose()
   }
 
@@ -319,14 +364,16 @@ export async function storeDrafts(drafts: MediaDraft[]): Promise<(MediaDraft & {
 }
 
 /** Étape 2 (dans la modification) : ajoute, modifie ou retire les médias sous l'événement. */
-export function applyDrafts(owner: GNode, drafts: (MediaDraft & { path?: string })[]) {
+export function applyDrafts(db: Database, owner: GNode, drafts: (MediaDraft & { path?: string })[]) {
   for (const d of drafts) {
     if (d.media?.node) {
-      if (d.removed) removeMedia(owner, d.media.node)
-      else if (d.title !== (d.media.title ?? '') || d.type !== (d.media.type ?? ''))
-        writeMedia(owner, d.media.node, d.media.record, { title: d.title, type: d.type, primary: d.media.primary })
+      // Un même OBJE peut regrouper plusieurs fichiers : le lien n'est retiré qu'une fois
+      if (d.removed) {
+        if (owner.children.includes(d.media.node)) removeMedia(db, owner, d.media.node)
+      } else if (d.title !== (d.media.title ?? '') || d.type !== (d.media.type ?? ''))
+        writeMedia(db, owner, d.media, { title: d.title, type: d.type, primary: d.media.primary })
     } else if (d.path && d.file) {
-      addMedia(owner, { file: d.path, form: formOf(d.file.name, d.file.type), title: d.title, type: d.type })
+      addMedia(db, owner, { file: d.path, form: formOf(d.file.name, d.file.type), mime: d.file.type, title: d.title, type: d.type })
     }
   }
 }

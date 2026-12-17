@@ -71,7 +71,8 @@ export function toGedcomDate(input: string): DateConversion {
 
   // Déjà au format GEDCOM
   // (« @#DFRENCH R@ » : pas de limite de mot après @#D, d'où le test séparé)
-  if (/^(?:(?:ABT|BEF|AFT|BET|FROM|TO|EST|CAL|INT)\b|@#D)/i.test(raw) || /\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/.test(raw)) {
+  // ou « JULIAN 12 MAR 1700 », « FRENCH_R 3 GERM 11 » : calendriers écrits en toutes lettres par GEDCOM 7
+  if (/^(?:(?:ABT|BEF|AFT|BET|FROM|TO|EST|CAL|INT)\b|@#D|(?:GREGORIAN|JULIAN|FRENCH_R|HEBREW) )/i.test(raw) || /\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/.test(raw)) {
     return { gedcom: raw.toUpperCase(), recognized: true }
   }
 

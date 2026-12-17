@@ -23,7 +23,7 @@ import { createPerson, freshHeader, type NewPersonInput } from './gedcom/edit'
 import { buildDatabase, parentsOf, parseGedcom, type Database } from './gedcom/model'
 import { makeNode, serializeAll } from './gedcom/parse'
 import { EditorContext, useEditorState } from './editor'
-import { isZip, readArchive } from './archive'
+import { isZip, readArchive, TREE_FILE } from './archive'
 import { setMediaTree } from './media'
 import { go, href, useRoute } from './router'
 import {
@@ -158,7 +158,7 @@ export function App() {
       let gedBuffer = buffer
       let media: { path: string; blob: Blob }[] = []
       if (isZip(buffer)) {
-        const archive = readArchive(buffer)
+        const archive = readArchive(buffer, fileName)
         gedBuffer = archive.ged
         fileName = archive.gedName
         media = archive.media
@@ -166,7 +166,7 @@ export function App() {
       const { text, encoding } = decodeGedcom(gedBuffer)
       const persons = parseGedcom(text).persons.size
       if (!persons) throw new Error('Aucun individu trouvé : est-ce bien un fichier GEDCOM ?')
-      const rec: StoredTree = { id: newTreeId(), name: fileName.replace(/\.(ged|gedcom|zip)$/i, ''), text, encoding, savedAt: Date.now(), persons }
+      const rec: StoredTree = { id: newTreeId(), name: fileName.replace(TREE_FILE, ''), text, encoding, savedAt: Date.now(), persons }
       // Médias rangés directement sous le nouvel arbre (sans passer par la synchro de l'arbre précédent)
       for (const m of media) await putMedia(rec.id, m.path, m.blob)
       await putLocalTree(rec)
@@ -342,7 +342,7 @@ export function App() {
   // (les zones qui gèrent elles-mêmes le dépôt, comme les médias, marquent l'événement comme traité)
   useEffect(() => {
     if (!db) return
-    const isTreeFile = (f?: File) => !!f && /\.(ged|gedcom|zip)$/i.test(f.name)
+    const isTreeFile = (f?: File) => !!f && TREE_FILE.test(f.name)
     const over = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
     }
@@ -597,7 +597,7 @@ export function App() {
         {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} />}
         {publishing && (
           <PublishDialog
-            defaultName={(tree?.name ?? meta.name).replace(/\.(ged|gedcom|zip)$/i, '')}
+            defaultName={(tree?.name ?? meta.name).replace(TREE_FILE, '')}
             onPublish={async (name) => {
               await sync.publish(name)
               // Le nom choisi vaut aussi pour la copie locale (sinon elle garde le nom du fichier importé)
@@ -642,7 +642,7 @@ export function App() {
             <div className="help-box export-box" onMouseDown={(e) => e.stopPropagation()}>
               <h2>Exporter l’arbre</h2>
               <button className="export-choice" autoFocus onClick={() => (setExportChoice(null), editor.exportFile('zip'))}>
-                <b>📦 Archive .zip complète</b>
+                <b>📦 Archive {db?.v7 ? 'GEDZIP (.gdz)' : '.zip'} complète</b>
                 <span>Arbre + {exportChoice} photo{exportChoice > 1 ? 's' : ''} / document{exportChoice > 1 ? 's' : ''}. Pour sauvegarder ou rouvrir ici plus tard.</span>
               </button>
               <button className="export-choice" onClick={() => (setExportChoice(null), editor.exportFile('ged'))}>

@@ -1,5 +1,6 @@
 // Bibliothèque d'arbres : ceux de cet appareil et ceux du compte en ligne, réunis dans une seule liste.
 
+import { TREE_ACCEPT } from '../archive'
 import { frenchError } from '../cloud/errors'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { NewPersonInput } from '../gedcom/edit'
@@ -52,7 +53,7 @@ export function AddTreeButtons({ actions, compact }: { actions: LibraryActions; 
       <input
         ref={input}
         type="file"
-        accept=".ged,.gedcom,.zip,text/plain,application/zip"
+        accept={TREE_ACCEPT}
         hidden
         onChange={(e) => {
           const f = e.target.files?.[0]
