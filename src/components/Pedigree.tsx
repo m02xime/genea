@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { fullName, lifespan, otherParentsOf, parentsOf, siblingsOf, splitPlace, unionsOf, type Database, type Family, type Person } from '../gedcom/model'
 import { go, href } from '../router'
+import { sosaNumbers, sosaRoot } from '../gedcom/sosa'
 import { getPref, setPref } from '../storage'
 import { Empty, PersonChip, SexDot, useDb } from './common'
 
@@ -22,39 +23,6 @@ function rememberPath(steps: [string, string][]) {
   } catch {
     /* sans stockage, la descente propose simplement les enfants */
   }
-}
-
-/**
- * Sosa 1 de l'arbre : la première personne du fichier GEDCOM. Les GEDCOM (Filae notamment)
- * n'ont pas de balise pour la désigner, mais placent en tête la personne racine de l'arbre.
- */
-function sosaRoot(db: Database): Person | undefined {
-  return db.persons.values().next().value
-}
-
-/**
- * Numéro Sosa de chaque ancêtre du Sosa 1 (2n = père, 2n+1 = mère). Un ancêtre présent par
- * plusieurs lignées (implexe) garde son plus petit numéro. BigInt : au-delà d'une cinquantaine
- * de générations, les numéros dépassent la précision des nombres ordinaires.
- */
-function sosaNumbers(db: Database, root: Person): Map<string, bigint> {
-  const nums = new Map<string, bigint>([[root.id, 1n]])
-  // Génération par génération, dans l'ordre croissant des numéros : la première fois
-  // qu'on rencontre quelqu'un, c'est avec son plus petit numéro.
-  let level: [Person, bigint][] = [[root, 1n]]
-  while (level.length) {
-    const next: [Person, bigint][] = []
-    for (const [p, n] of level) {
-      const { father, mother } = parentsOf(db, p)
-      for (const [parent, m] of [[father, 2n * n], [mother, 2n * n + 1n]] as const) {
-        if (!parent || nums.has(parent.id)) continue
-        nums.set(parent.id, m)
-        next.push([parent, m])
-      }
-    }
-    level = next
-  }
-  return nums
 }
 
 /** « son épouse », « son époux », « son conjoint » */

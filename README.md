@@ -35,7 +35,8 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
   le Sosa 1 est la première personne du fichier GEDCOM : « ⤓ Sosa 1 » ou `Début` pour y revenir, et numéro Sosa
   de la personne centrale par rapport à elle) et descendance dépliable.
 - Index des patronymes, des lieux et des sources (fiche de source avec auteur, dépôt d'archives, cote et documents joints) ; tableau de bord statistique.
-- Carte du monde des lieux (Leaflet), filtrable par naissances / mariages / décès. Les coordonnées du fichier (`MAP LATI/LONG`) sont utilisées si présentes ;
+- Carte du monde des lieux (Leaflet), filtrable par naissances / mariages / décès, et par lignée : tout l'arbre,
+  ascendants directs du Sosa 1, côté paternel ou côté maternel ; « Recadrer » ajuste le zoom sur les lieux affichés. Les coordonnées du fichier (`MAP LATI/LONG`) sont utilisées si présentes ;
   sinon, sur demande, les lieux sont localisés via geo.api.gouv.fr (communes françaises, grâce au code INSEE ou postal) puis Nominatim/OpenStreetMap.
   Seuls les noms de lieux sont envoyés, et les résultats sont mémorisés dans le navigateur.
 - **Édition façon Filae** : identité, événements (date guidée : précision le / vers / avant / après / entre / de…à, jour, mois, année,

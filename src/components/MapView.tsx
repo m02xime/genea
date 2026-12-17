@@ -1,9 +1,11 @@
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { splitPlace, type LatLon } from '../gedcom/model'
+import { fullName, splitPlace, type GEvent, type LatLon } from '../gedcom/model'
+import { lineageMembers, sosaRoot, type Lineage } from '../gedcom/sosa'
 import { geocodePlaces, loadGeoCache, type GeoCache, type GeoProgress } from '../geo'
 import { href } from '../router'
+import { getPref, setPref } from '../storage'
 import { useDb } from './common'
 
 type Kind = 'all' | 'birth' | 'marriage' | 'death'
@@ -19,6 +21,14 @@ const TAGS: Record<Exclude<Kind, 'all'>, string[]> = {
   marriage: ['MARR', 'MARC', 'MARB', 'ENGA'],
   death: ['DEAT', 'BURI', 'CREM'],
 }
+
+const LINEAGES: [Lineage, string, string][] = [
+  ['all', 'Tout l’arbre', 'Tous les lieux de l’arbre'],
+  ['direct', 'Ascendants directs', 'Le Sosa 1 et ses ascendants directs'],
+  ['paternal', 'Côté paternel', 'Le Sosa 1, son père et les ascendants de son père'],
+  ['maternal', 'Côté maternel', 'Le Sosa 1, sa mère et les ascendants de sa mère'],
+]
+const isLineage = (v: string | null): v is Lineage => LINEAGES.some(([l]) => l === v)
 
 // « naissance » → « naissances », « décès » reste invariable
 const plural = (word: string, n: number) => (n > 1 ? word.replace(/^(\S+?)(?<![sxz])(\s|$)/, '$1s$2') : word)
@@ -58,6 +68,10 @@ export function MapView({ focus }: { focus?: string }) {
   const db = useDb()
   const dark = useDarkMode()
   const [kind, setKind] = useState<Kind>('all')
+  const [lineage, setLineageState] = useState<Lineage>(() => {
+    const v = getPref('mapLineage')
+    return isLineage(v) ? v : 'all'
+  })
   const [cache, setCache] = useState<GeoCache>(loadGeoCache)
   const [progress, setProgress] = useState<GeoProgress | null>(null)
   const abort = useRef<AbortController>()
@@ -67,9 +81,23 @@ export function MapView({ focus }: { focus?: string }) {
   const layer = useRef<L.LayerGroup>()
   const fitted = useRef(false)
 
+  const sosa1 = sosaRoot(db)
+  // Événements retenus par le filtre de lignée : ceux des personnes de la lignée, et ceux
+  // (mariages…) des couples dont un enfant est de la lignée, c'est-à-dire des couples d'ancêtres
+  const kept = useMemo(() => {
+    const members = lineageMembers(db, lineage)
+    if (!members) return undefined
+    const events = new Set<GEvent>()
+    for (const id of members) db.persons.get(id)?.events.forEach((e) => events.add(e))
+    for (const f of db.families.values()) if (f.children.some((c) => members.has(c))) f.events.forEach((e) => events.add(e))
+    return events
+  }, [db, lineage])
+
   const points = useMemo(() => {
     const list: Point[] = []
-    for (const [key, refs] of db.places) {
+    for (const [key, all] of db.places) {
+      const refs = kept ? all.filter((r) => kept.has(r.event)) : all
+      if (!refs.length) continue
       const sel = kind === 'all' ? refs : refs.filter((r) => TAGS[kind].includes(r.event.tag))
       if (!sel.length) continue
       const byLabel = new Map<string, number>()
@@ -89,7 +117,7 @@ export function MapView({ focus }: { focus?: string }) {
       })
     }
     return list
-  }, [db, kind, cache])
+  }, [db, kind, cache, kept])
 
   const located = useMemo(() => points.filter((p) => p.coords), [points])
   const busy = progress !== null
@@ -172,6 +200,15 @@ export function MapView({ focus }: { focus?: string }) {
       if (abort.current === ctrl) setProgress(null)
     })
   }
+  const fitAll = () => {
+    if (located.length) map.current?.fitBounds(L.latLngBounds(located.map((p) => p.coords!)), { padding: [30, 30], maxZoom: 10 })
+  }
+  // Changer de lignée recadre la carte sur les lieux qui restent
+  const setLineage = (l: Lineage) => {
+    setLineageState(l)
+    setPref('mapLineage', l === 'all' ? null : l)
+    fitted.current = false
+  }
   const stop = () => {
     abort.current?.abort()
     setProgress(null)
@@ -188,11 +225,23 @@ export function MapView({ focus }: { focus?: string }) {
             </button>
           ))}
         </div>
-        <button
-          className="btn"
-          onClick={() => located.length && map.current?.fitBounds(L.latLngBounds(located.map((p) => p.coords!)), { padding: [30, 30], maxZoom: 10 })}
-        >
-          ⤢ Tout voir
+        <div className="seg" role="radiogroup" aria-label="Personnes dont les lieux sont affichés">
+          {LINEAGES.map(([l, label, detail]) => (
+            <button
+              key={l}
+              role="radio"
+              aria-checked={l === lineage}
+              className={l === lineage ? 'on' : ''}
+              onClick={() => setLineage(l)}
+              disabled={l !== 'all' && !sosa1}
+              title={l === 'all' || !sosa1 ? detail : `${detail} (Sosa 1 : ${fullName(sosa1)}, première personne du fichier)`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button className="btn" onClick={fitAll} disabled={!located.length} title="Ajuster le zoom pour voir tous les lieux affichés sur la carte">
+          ⤢ Recadrer
         </button>
         <a className="btn" href={href('lieux')}>
           Liste des lieux
