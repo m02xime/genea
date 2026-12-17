@@ -3,6 +3,7 @@ import { unlinkChild, unlinkSpouse } from '../gedcom/edit'
 import { ageAt, fullName, halfSiblingVia, inLawsOf, otherParentsOf, parentsOf, roleLabel, siblingsOf, unionsOf, type Family, type GEvent, type Media, type Person } from '../gedcom/model'
 import { serialize, type GNode } from '../gedcom/parse'
 import { yearLabel } from '../gedcom/dates'
+import { careerOf, sameAsAncestor } from '../gedcom/occupations'
 import { useEditor } from '../editor'
 import { href } from '../router'
 import { Citations, Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common'
@@ -118,6 +119,7 @@ export function PersonPage({ id }: { id: string }) {
   const { parents, parentKind, otherParents, siblings, unions, inLaws, associations, timeline, gallery } = data
   const openMedia = (m: Media) => setViewer(gallery.findIndex((g) => g.m.node === m.node))
   const deathAge = p.death?.tag === 'DEAT' ? ageAt(p, p.death.date) : undefined
+  const career = careerOf(p)
   const close = () => setDialog(null)
   const parentFam = parents.family
 
@@ -160,7 +162,18 @@ export function PersonPage({ id }: { id: string }) {
               </button>
             )}
           </div>
-          {p.occupations.length > 0 && <div className="occupations">{p.occupations.join(' · ')}</div>}
+          {career.length > 0 && (
+            <div className="occupations">
+              {[...new Map(career.map((c) => [c.key, c])).values()].map((c, i) => (
+                <span key={c.key}>
+                  {i > 0 && ' · '}
+                  <a href={href('metiers', c.key)} title={`${c.sector.name} — voir toutes les personnes de ce métier`}>
+                    {c.label}
+                  </a>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <nav className="person-actions">
           <a className="btn" href={href('arbre', p.id)} title="Raccourci : A">
@@ -301,6 +314,50 @@ export function PersonPage({ id }: { id: string }) {
             </div>
           )}
         </section>
+
+        {career.length > 0 && (
+          <section className="card">
+            <div className="card-head">
+              <h2>Parcours professionnel</h2>
+              <button type="button" className="btn small" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', defaultTag: 'OCCU' })}>
+                + Profession
+              </button>
+            </div>
+            <ol className="career">
+              {career.map((c, i) => {
+                const heir = sameAsAncestor(db, p, c.key)
+                return (
+                  <li key={i}>
+                    <span className="career-date">{c.event.date?.text ?? 'date inconnue'}</span>
+                    <span className="career-what">
+                      <span className="occ-icon" title={c.sector.name}>
+                        {c.sector.icon}
+                      </span>{' '}
+                      <a href={href('metiers', c.key)}>{c.label}</a>
+                      {c.age !== undefined && <span className="muted"> · à {c.age} ans</span>}
+                      {c.event.place && (
+                        <>
+                          {' '}
+                          · <a href={href('lieux', c.event.place)}>{c.event.place.split(',')[0]}</a>
+                        </>
+                      )}
+                      {heir && (
+                        <span className="chip-hint">
+                          {' '}
+                          · comme{' '}
+                          <a href={href('fiche', heir.person.id)} title={fullName(heir.person)}>
+                            {heir.relation}
+                          </a>
+                        </span>
+                      )}
+                      <EditIcon onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', event: c.event })} title="Modifier" />
+                    </span>
+                  </li>
+                )
+              })}
+            </ol>
+          </section>
+        )}
 
         <section className="card">
           <div className="card-head">
