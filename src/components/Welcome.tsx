@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import type { NewPersonInput } from '../gedcom/edit'
 import type { Sex } from '../gedcom/model'
+import { TREE_ACCEPT } from '../archive'
 
 interface Props {
   onFile: (name: string, buffer: ArrayBuffer) => void
@@ -47,13 +48,13 @@ export function Welcome({ onFile, onNewTree, loading, error, cloud }: Props) {
         <div className="welcome-icon">🌳</div>
         <h1>Explorez votre arbre généalogique</h1>
         <p>
-          Glissez ici le fichier <code>.ged</code> exporté depuis Filae (ou une archive <code>.zip</code> avec ses photos)
+          Glissez ici le fichier <code>.ged</code> exporté depuis Filae (ou une archive <code>.zip</code> / <code>.gdz</code> avec ses photos)
           <br />
           ou <u>cliquez pour le choisir</u>.
         </p>
         {loading && <p className="loading">Lecture du fichier…</p>}
         {error && <p className="error">{error}</p>}
-        <input ref={input} type="file" accept=".ged,.gedcom,.zip,text/plain,application/zip" hidden onChange={(e) => read(e.target.files?.[0])} />
+        <input ref={input} type="file" accept={TREE_ACCEPT} hidden onChange={(e) => read(e.target.files?.[0])} />
       </div>
       <p className="welcome-foot">
         Le fichier reste sur votre ordinateur : rien n’est envoyé sur internet (sauf les noms de lieux si vous demandez à les localiser sur la carte).{' '}

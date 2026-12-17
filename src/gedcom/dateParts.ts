@@ -36,7 +36,8 @@ export const emptyPart = (): DatePart => ({ day: '', month: '', year: '' })
 export const emptyDate = (): DateValue => ({ q: 'exact', cal: 'G', a: emptyPart(), b: emptyPart() })
 export const isRange = (q: Qualifier) => q === 'bet' || q === 'fromto'
 
-const ESCAPES: Record<string, Calendar> = { '@#DGREGORIAN@': 'G', '@#DJULIAN@': 'J', '@#DFRENCH R@': 'R' }
+// Échappements jusqu'en 5.5.1 ; mots-clés suivis d'une espace en GEDCOM 7 (« FRENCH_R 3 GERM 11 »)
+const ESCAPES: Record<string, Calendar> = { '@#DGREGORIAN@': 'G', '@#DJULIAN@': 'J', '@#DFRENCH R@': 'R', 'GREGORIAN ': 'G', 'JULIAN ': 'J', 'FRENCH_R ': 'R' }
 const escapeOf = (cal: Calendar) => (cal === 'R' ? '@#DFRENCH R@' : cal === 'J' ? '@#DJULIAN@' : '')
 
 function parsePart(s: string): { cal: Calendar; part: DatePart } | null {

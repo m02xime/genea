@@ -64,12 +64,14 @@ function parseSimple(input: string): Simple | null {
     return { text: `${d === 1 ? '1er' : d} ${MONTHS_FR[mo - 1] ?? mo} ${y}`, year: y, month: mo, day: d }
   }
 
-  const tokens = s.toUpperCase().split(/\s+/)
+  // Avant notre ère : « B.C. » jusqu'en 5.5.1, « BCE » en GEDCOM 7 (le mot est retiré pour ne pas gêner la lecture de « 44 BCE »)
+  const words = s.toUpperCase().split(/\s+/)
+  const tokens = words.filter((t) => !/^(B\.C\.|BC|BCE)$/.test(t))
+  const bc = tokens.length < words.length
   let day: number | undefined
   let month: number | undefined
   let year: number | undefined
   let yearText = ''
-  const bc = tokens.includes('B.C.') || tokens.includes('BC')
 
   if (calendar.startsWith('FRENCH')) {
     for (const t of tokens) {
@@ -180,6 +182,18 @@ export function parseDate(raw: string | undefined): GDate | undefined {
 }
 
 // ——— Conversions et libellés partagés avec la saisie des dates ———
+
+/** Écriture GEDCOM 7 d'une date : calendriers sans échappement (« @#DFRENCH R@ » → « FRENCH_R »), « B.C. » → « BCE ». */
+export function dateToV7(date: string): string {
+  return date
+    .replace(/@#DFRENCH R@/gi, 'FRENCH_R')
+    .replace(/@#DJULIAN@/gi, 'JULIAN')
+    .replace(/@#DHEBREW@/gi, 'HEBREW')
+    .replace(/@#DGREGORIAN@/gi, '')
+    .replace(/\bB\.C\.(?=\s|$)/gi, 'BCE')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 
 export const GED_MONTH_CODES = Object.keys(MONTHS)
 export const MONTH_NAMES_FR = MONTHS_FR

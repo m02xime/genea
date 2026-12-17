@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { unlinkChild, unlinkSpouse } from '../gedcom/edit'
-import { ageAt, fullName, halfSiblingVia, inLawsOf, otherParentsOf, parentsOf, roleLabel, siblingsOf, unionsOf, type Family, type GEvent, type Media, type Person } from '../gedcom/model'
+import { ageAt, fullName, halfSiblingVia, inLawsOf, otherParentsOf, parentsOf, roleLabel, siblingsOf, unionsOf, type Citation, type Family, type GEvent, type Media, type Person } from '../gedcom/model'
 import { serialize, type GNode } from '../gedcom/parse'
 import { yearLabel } from '../gedcom/dates'
 import { careerOf, sameAsAncestor } from '../gedcom/occupations'
 import { useEditor } from '../editor'
 import { href } from '../router'
-import { Citations, Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common'
+import { Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common'
+import { Citations } from './Citations'
 import { MediaDialog, MediaThumb, MediaViewer, Portrait } from './MediaUI'
 import { AddPersonDialog, CitationsDialog, confirmDeletePerson, EventDialog, IdentityDialog, NotesDialog, type Relation } from './EditDialogs'
 
@@ -90,18 +91,25 @@ export function PersonPage({ id }: { id: string }) {
       .map((it, i) => ({ ...it, i }))
       .sort((a, b) => (a.e.date?.sort || 9e9) - (b.e.date?.sort || 9e9) || a.i - b.i)
 
+    const events = [...p.events, ...unions.flatMap((u) => u.family.events)]
+    const eventContext = (e: GEvent) => [e.label, yearLabel(e.date)].filter(Boolean).join(' ')
     const gallery: { m: Media; owner: GNode; context?: string }[] = [
       ...p.media.map((m) => ({ m, owner: p.node })),
-      ...[...p.events, ...unions.flatMap((u) => u.family.events)].flatMap((e) =>
-        e.media.map((m) => ({ m, owner: e.node, context: [e.label, yearLabel(e.date)].filter(Boolean).join(' ') })),
-      ),
+      ...events.flatMap((e) => e.media.map((m) => ({ m, owner: e.node, context: eventContext(e) }))),
     ]
+    // Documents joints aux citations de sources (scan de l'acte…) ; un fichier déjà présent n'est pas répété
+    const cited = (list: Citation[], context?: string) =>
+      list.flatMap((c) => (c.node ? c.media.map((m) => ({ m, owner: c.node!, context: [context, c.title ?? 'Source'].filter(Boolean).join(' · ') })) : []))
+    for (const g of [...cited(p.citations), ...events.flatMap((e) => cited(e.citations, eventContext(e)))]) {
+      if (!gallery.some((x) => x.m.file === g.m.file)) gallery.push(g)
+    }
 
     // Lien avec la famille de parents principale quand il n'est pas de naissance (seule une famille adoptive est connue…)
     const mainKind = p.parentLinks.find((l) => l.family === parents.family?.id)?.kind
+    // Relations avec une personne de l'arbre, ou seulement nommée (témoin sans fiche : ASSO @VOID@ en GEDCOM 7)
     const associations = p.associations
-      .map((a) => ({ ...a, person: db.persons.get(a.personId) }))
-      .filter((a): a is typeof a & { person: Person } => !!a.person)
+      .map((a) => ({ ...a, person: a.personId ? db.persons.get(a.personId) : undefined }))
+      .filter((a) => a.person || a.name)
     return {
       parents,
       parentKind: mainKind && !/^(birth|natural|biological)$/i.test(mainKind) ? roleLabel(mainKind) : undefined,
@@ -117,7 +125,11 @@ export function PersonPage({ id }: { id: string }) {
 
   if (!p || !data) return <Empty>Personne introuvable ({id}).</Empty>
   const { parents, parentKind, otherParents, siblings, unions, inLaws, associations, timeline, gallery } = data
-  const openMedia = (m: Media) => setViewer(gallery.findIndex((g) => g.m.node === m.node))
+  const openMedia = (m: Media) => {
+    const exact = gallery.findIndex((g) => g.m === m)
+    const i = exact >= 0 ? exact : gallery.findIndex((g) => g.m.file === m.file)
+    if (i >= 0) setViewer(i)
+  }
   const deathAge = p.death?.tag === 'DEAT' ? ageAt(p, p.death.date) : undefined
   const career = careerOf(p)
   const close = () => setDialog(null)
@@ -289,9 +301,18 @@ export function PersonPage({ id }: { id: string }) {
             <div className="inlaws">
               <h3 className="inlaws-title">Autres relations ({associations.length})</h3>
               <div className="chips">
-                {associations.map((a, i) => (
-                  <PersonChip key={i} p={a.person} hint={[a.role, a.context].filter(Boolean).join(' · ')} />
-                ))}
+                {associations.map((a, i) =>
+                  a.person ? (
+                    <PersonChip key={i} p={a.person} hint={[a.role, a.context].filter(Boolean).join(' · ')} />
+                  ) : (
+                    <div key={i} className="chip chip-U" title="Personne citée dans le fichier, sans fiche dans l’arbre">
+                      <span className="chip-name">{a.name}</span>
+                      <span className="chip-meta">
+                        <span className="chip-hint">{[a.role, a.context].filter(Boolean).join(' · ')}</span>
+                      </span>
+                    </div>
+                  ),
+                )}
               </div>
             </div>
           )}
@@ -411,7 +432,7 @@ export function PersonPage({ id }: { id: string }) {
                       {editable && (
                         <>
                           <Notes list={e.notes} />
-                          <Citations list={e.citations} />
+                          <Citations list={e.citations} onMedia={openMedia} />
                           {e.media.length > 0 && (
                             <div className="tl-media">
                               {e.media.map((m, k) => (
@@ -449,7 +470,7 @@ export function PersonPage({ id }: { id: string }) {
               {p.citations.length ? '✎ Modifier' : '+ Source'}
             </button>
           </div>
-          {p.citations.length ? <Citations list={p.citations} /> : <p className="muted small">Aucune source attachée à la personne.</p>}
+          {p.citations.length ? <Citations list={p.citations} onMedia={openMedia} /> : <p className="muted small">Aucune source attachée à la personne.</p>}
         </section>
 
         <section

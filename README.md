@@ -19,15 +19,20 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 
 - **Plusieurs arbres** : bibliothèque locale (IndexedDB), chacun avec ses médias, son historique et sa dernière personne consultée ;
   sélecteur d'arbre dans la barre du haut, page « Mes arbres » réunissant les arbres de l'appareil et ceux du compte.
-  Ajout depuis un `.ged` / `.zip` ou à partir de zéro ; le dernier arbre ouvert est rouvert automatiquement.
+  Ajout depuis un `.ged` / `.zip` / `.gdz` ou à partir de zéro ; le dernier arbre ouvert est rouvert automatiquement.
 - Mise à jour depuis une nouvelle version du fichier (menu 📂, bouton de l'accueil ou dépôt du `.ged` / `.zip` sur l'app) :
   comparatif des personnes ajoutées / disparues, l'arbre garde son lien avec le compte en ligne, annulable avec `Ctrl+Z`.
 - Encodages : UTF-8, UTF-16, ANSI/Windows-1252, ANSEL (détection automatique, y compris les fichiers mal étiquetés).
+- **GEDCOM 5.5 / 5.5.1 et GEDCOM 7.0** (version lue dans l'en-tête) : en 7.0, médias en enregistrements partagés (`OBJE` à plusieurs fichiers,
+  type MIME, `MEDI` normalisé, recadrage `CROP`, chemins encodés façon URL), citations complètes (extraits, date de l'acte, rôle, fiabilité,
+  notes et documents joints), dépôts d'archives (`REPO`, cotes), notes partagées (`SNOTE`) et notes HTML, pointeurs `@VOID@`,
+  dates sans échappement (`FRENCH_R`, `JULIAN`, `BCE`, `DATE` + `PHRASE`), archives GEDZIP (`.gdz`).
+  Le fichier est réécrit dans sa version d'origine (pas de `CONC` ni de `CHAR` en 7.0, médias ajoutés en enregistrements `OBJE`).
 - Dates en français : qualificatifs (vers, avant, entre…), calendrier julien, calendrier républicain avec conversion grégorienne.
 - Fiche individuelle : parents, fratrie, unions et enfants, chronologie avec âges et événements des proches, notes, sources, médias, données GEDCOM brutes.
 - Ascendance (3 à 6 générations, numéros Sosa, recentrage au clic, fratrie dans la colonne de la personne centrale,
   « ↑ Parent » / « ↓ Une génération en avant » qui redescend par le chemin emprunté, touches `↑` `↓`) et descendance dépliable.
-- Index des patronymes, des lieux et des sources ; tableau de bord statistique.
+- Index des patronymes, des lieux et des sources (fiche de source avec auteur, dépôt d'archives, cote et documents joints) ; tableau de bord statistique.
 - Carte du monde des lieux (Leaflet), filtrable par naissances / mariages / décès. Les coordonnées du fichier (`MAP LATI/LONG`) sont utilisées si présentes ;
   sinon, sur demande, les lieux sont localisés via geo.api.gouv.fr (communes françaises, grâce au code INSEE ou postal) puis Nominatim/OpenStreetMap.
   Seuls les noms de lieux sont envoyés, et les résultats sont mémorisés dans le navigateur.
@@ -40,7 +45,7 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 - **Médias** : photos, scans d'actes et PDF par glisser-déposer sur la fiche (ou par URL), photo principale affichée en portrait,
   documents rattachés à chaque événement (scan d'acte, photo, PDF) avec type de document (acte de naissance, recensement, fiche matricule…,
   proposé selon l'événement, écrit en `FORM > MEDI`), visionneuse plein écran (`←` `→`). Les fichiers sont stockés dans le navigateur (IndexedDB) et référencés dans le GEDCOM (`OBJE` / `FILE medias/…`).
-  Import et export d'une archive `.zip` (arbre + médias) ; l'export `.ged` seul reste disponible pour Filae.
+  Import et export d'une archive `.zip` (arbre + médias ; `.gdz` pour un arbre GEDCOM 7) ; l'export `.ged` seul reste disponible pour Filae.
 - **Compte en ligne (optionnel)** : connexion par lien magique (e-mail, sans mot de passe), « Mes arbres », synchronisation automatique
   de l'arbre et des médias, détection des modifications faites sur un autre appareil. Sans configuration Supabase, l'application reste en mode local.
 - Liste latérale virtualisée et filtrable (fluide sur de gros arbres), thème clair/sombre.

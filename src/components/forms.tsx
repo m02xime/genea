@@ -516,6 +516,11 @@ export function CitationsEditor({ value, onChange }: { value: CitationInput[]; o
         <div className="citation-row" key={i}>
           {c.sourceId.startsWith(NEW_SOURCE) ? (
             <span className="new-source">📜 {c.sourceId.slice(NEW_SOURCE.length)} <span className="muted">(nouvelle)</span></span>
+          ) : !c.sourceId ? (
+            // Citation en texte libre ou sans fiche de source (SOUR @VOID@) : conservée telle quelle
+            <span className="new-source" title="Citation sans fiche de source">
+              📜 {c.label}
+            </span>
           ) : (
             <select value={c.sourceId} onChange={(e) => update(i, { sourceId: e.target.value })}>
               {sources.map((s) => (

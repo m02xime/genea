@@ -1,8 +1,10 @@
 // Opérations d'édition sur l'arbre GEDCOM (les nœuds sont modifiés en place,
 // le modèle est ensuite reconstruit par buildDatabase).
 
-import type { Database, Sex } from './model'
-import { child, children, makeNode, type GNode } from './parse'
+import { dateToV7 } from './dates'
+import { citationTextNodes, joinTexts, MEDI_FR, noteNodes, noteText, type Database, type Media, type Sex } from './model'
+import { asPointer, child, children, isV7, makeNode, val, type GNode } from './parse'
+import { escapeAt, mimeOfExt } from './text'
 
 // ——— Outils génériques ———
 
@@ -39,7 +41,7 @@ export function setSub(parent: GNode, tag: string, value: string | undefined, be
   }
   if (existing) {
     existing.value = v
-    existing.pointer = /^@[^@#][^@]*@$/.test(v) ? v : undefined
+    existing.pointer = asPointer(v)
     return
   }
   const node = makeNode(parent.level + 1, tag, v)
@@ -48,7 +50,7 @@ export function setSub(parent: GNode, tag: string, value: string | undefined, be
   else parent.children.push(node)
 }
 
-export function nextId(db: Database, prefix: 'I' | 'F' | 'S' | 'N'): string {
+export function nextId(db: Database, prefix: 'I' | 'F' | 'S' | 'N' | 'O'): string {
   let max = 0
   const re = new RegExp(`^@${prefix}(\\d+)@$`)
   for (const r of db.roots) {
@@ -60,27 +62,86 @@ export function nextId(db: Database, prefix: 'I' | 'F' | 'S' | 'N'): string {
 
 // ——— Notes et citations ———
 
-export function writeNotes(parent: GNode, notes: string[]) {
-  for (const n of children(parent, 'NOTE')) removeChild(parent, n)
-  for (const text of notes.map((t) => t.trim()).filter(Boolean)) appendChild(parent, makeNode(parent.level + 1, 'NOTE', text), ['SOUR', 'OBJE', 'CHAN'])
+/**
+ * Enregistre la liste des notes. Une note inchangée garde son nœud d'origine — note partagée (SNOTE ou pointeur),
+ * texte HTML, traductions — ; seules les notes modifiées ou nouvelles sont réécrites, en texte simple.
+ */
+export function writeNotes(db: Database, parent: GNode, notes: string[]) {
+  const wanted = notes.map((t) => t.trim()).filter(Boolean)
+  const record = (id: string) => db.roots.find((r) => r.xref === id && (r.tag === 'NOTE' || r.tag === 'SNOTE'))
+  // Les notes sans texte lisible (pointeur vers une note absente…) ne sont pas affichées : elles ne sont pas touchées
+  const shown = noteNodes(parent)
+    .map((node) => ({ node, text: noteText(node, record, db.v7) }))
+    .filter((e) => e.text)
+  if (shown.length === wanted.length && shown.every((e, i) => e.text === wanted[i])) return
+
+  const pool = [...shown]
+  const next = wanted.map((text) => {
+    const i = pool.findIndex((e) => e.text === text)
+    return i >= 0 ? pool.splice(i, 1)[0].node : makeNode(parent.level + 1, 'NOTE', escapeAt(text))
+  })
+  // Les notes reprennent la place de la première d'entre elles (à défaut : avant les sources et les médias)
+  const old = new Set(shown.map((e) => e.node))
+  let at = shown.length ? parent.children.indexOf(shown[0].node) : parent.children.findIndex((c) => ['SOUR', 'OBJE', 'CHAN'].includes(c.tag))
+  parent.children = parent.children.filter((c) => !old.has(c))
+  if (at < 0) at = parent.children.length
+  parent.children.splice(at, 0, ...next)
 }
 
 export interface CitationInput {
+  /** citation existante : mise à jour sur place, ses autres sous-balises (documents joints, notes, date de l'acte…) sont conservées */
+  node?: GNode
+  /** source citée ; vide pour une citation sans enregistrement de source (texte libre, SOUR @VOID@) */
   sourceId: string
+  /** intitulé affiché d'une citation sans enregistrement de source */
+  label?: string
   page?: string
   text?: string
   quality?: string
 }
 
-export function writeCitations(parent: GNode, list: CitationInput[]) {
-  for (const s of children(parent, 'SOUR')) removeChild(parent, s)
+/** Page, fiabilité et transcription d'une citation ; le reste de la citation n'est pas modifié. */
+function updateCitation(db: Database, s: GNode, c: CitationInput) {
+  setSub(s, 'PAGE', c.page, ['DATA', 'EVEN', 'QUAY', 'NOTE', 'SNOTE', 'OBJE'])
+  setSub(s, 'QUAY', c.quality, ['NOTE', 'SNOTE', 'OBJE'])
+  const texts = citationTextNodes(s)
+  const text = c.text?.trim() ?? ''
+  // Transcription inchangée : laissée telle quelle (plusieurs extraits, texte HTML d'un fichier GEDCOM 7…)
+  if (text === (joinTexts(texts, db.v7) ?? '')) return
+  let data = child(s, 'DATA')
+  s.children = s.children.filter((x) => !texts.includes(x))
+  if (data) data.children = data.children.filter((x) => !texts.includes(x))
+  if (text) {
+    if (!data) {
+      data = makeNode(s.level + 1, 'DATA')
+      const i = s.children.findIndex((x) => ['EVEN', 'QUAY', 'NOTE', 'SNOTE', 'OBJE'].includes(x.tag))
+      s.children.splice(i < 0 ? s.children.length : i, 0, data)
+    }
+    data.children.push(makeNode(data.level + 1, 'TEXT', escapeAt(text)))
+  } else if (data && !data.children.length) removeChild(s, data)
+}
+
+/**
+ * Enregistre les citations de sources. Les citations existantes (reconnues par leur nœud) sont mises à jour sur place :
+ * une citation en texte libre ou sans enregistrement de source est conservée tant qu'elle n'est pas retirée de la liste.
+ */
+export function writeCitations(db: Database, parent: GNode, list: CitationInput[]) {
+  const kept = new Set(list.map((c) => c.node).filter((n): n is GNode => !!n))
+  parent.children = parent.children.filter((c) => c.tag !== 'SOUR' || kept.has(c))
   for (const c of list) {
-    if (!c.sourceId) continue
-    const s = makeNode(parent.level + 1, 'SOUR', c.sourceId)
-    if (c.page?.trim()) s.children.push(makeNode(s.level + 1, 'PAGE', c.page.trim()))
-    if (c.quality) s.children.push(makeNode(s.level + 1, 'QUAY', c.quality))
-    if (c.text?.trim()) s.children.push(makeNode(s.level + 1, 'DATA', '', [makeNode(s.level + 2, 'TEXT', c.text.trim())]))
-    appendChild(parent, s, ['OBJE', 'CHAN'])
+    const existing = c.node && parent.children.includes(c.node) ? c.node : undefined
+    if (!existing && !c.sourceId) continue
+    const s = existing ?? makeNode(parent.level + 1, 'SOUR', c.sourceId)
+    if (c.sourceId && s.pointer !== c.sourceId) {
+      s.value = c.sourceId
+      s.pointer = c.sourceId
+    }
+    updateCitation(db, s, c)
+    if (existing) continue
+    // À la suite des citations déjà présentes, sinon avant les médias
+    const last = parent.children.map((x) => x.tag).lastIndexOf('SOUR')
+    if (last >= 0) parent.children.splice(last + 1, 0, s)
+    else appendChild(parent, s, ['OBJE', 'CHAN'])
   }
 }
 
@@ -97,29 +158,54 @@ export interface EventInput {
   citations: CitationInput[]
 }
 
+/**
+ * Date d'un événement. En GEDCOM 7 les calendriers s'écrivent sans échappement (« FRENCH_R 3 GERM 11 »)
+ * et une date en texte libre devient DATE (vide) > PHRASE, au lieu de la parenthèse des versions précédentes.
+ */
+function writeDate(db: Database, node: GNode, date: string | undefined) {
+  const before = ['PLAC', 'AGE', 'CAUS', 'NOTE', 'SNOTE', 'SOUR', 'OBJE']
+  const value = date?.trim() ?? ''
+  const phrase = db.v7 ? /^\((.*)\)$/.exec(value)?.[1].trim() : undefined
+  let d = child(node, 'DATE')
+  if (!phrase) {
+    // Une date réelle remplace une ancienne date en texte libre
+    if (d && !d.value.trim() && value) d.children = d.children.filter((c) => c.tag !== 'PHRASE')
+    setSub(node, 'DATE', db.v7 ? dateToV7(value) : value, before)
+    return
+  }
+  if (!d) {
+    d = makeNode(node.level + 1, 'DATE')
+    const i = node.children.findIndex((c) => before.includes(c.tag))
+    node.children.splice(i < 0 ? node.children.length : i, 0, d)
+  }
+  d.value = ''
+  d.pointer = undefined
+  setSub(d, 'PHRASE', phrase)
+}
+
 /** Remplit un nœud d'événement ; les sous-balises inconnues (coordonnées, adresse…) sont conservées. */
-export function writeEvent(node: GNode, input: EventInput) {
+export function writeEvent(db: Database, node: GNode, input: EventInput) {
   node.tag = input.tag
   const hasDetails = !!(input.date || input.place || input.notes.length || input.citations.length)
   // Pour un événement sans détail, « Y » indique qu'il a bien eu lieu (ex. décès à date inconnue)
   node.value = input.value?.trim() || (['BIRT', 'DEAT', 'MARR', 'BURI', 'CHR', 'BAPM', 'DIV'].includes(input.tag) && !hasDetails ? 'Y' : '')
   setSub(node, 'TYPE', input.tag === 'EVEN' || input.tag === 'FACT' ? input.type : undefined)
-  setSub(node, 'DATE', input.date, ['PLAC', 'AGE', 'CAUS', 'NOTE', 'SOUR', 'OBJE'])
+  writeDate(db, node, input.date)
   const plac = child(node, 'PLAC')
   if (plac && input.place && plac.value.trim() !== input.place.trim()) {
     // Lieu modifié : les anciennes coordonnées ne sont plus valables
     plac.children = plac.children.filter((c) => c.tag !== 'MAP')
   }
-  setSub(node, 'PLAC', input.place, ['AGE', 'CAUS', 'NOTE', 'SOUR', 'OBJE'])
-  setSub(node, 'CAUS', input.cause, ['NOTE', 'SOUR', 'OBJE'])
-  writeNotes(node, input.notes)
-  writeCitations(node, input.citations)
+  setSub(node, 'PLAC', input.place, ['AGE', 'CAUS', 'NOTE', 'SNOTE', 'SOUR', 'OBJE'])
+  setSub(node, 'CAUS', input.cause, ['NOTE', 'SNOTE', 'SOUR', 'OBJE'])
+  writeNotes(db, node, input.notes)
+  writeCitations(db, node, input.citations)
 }
 
-export function addEvent(owner: GNode, input: EventInput): GNode {
+export function addEvent(db: Database, owner: GNode, input: EventInput): GNode {
   const node = makeNode(owner.level + 1, input.tag)
-  writeEvent(node, input)
-  appendChild(owner, node, owner.tag === 'FAM' ? ['CHIL', 'NOTE', 'SOUR', 'OBJE', 'CHAN'] : ['FAMC', 'FAMS', 'NOTE', 'SOUR', 'OBJE', 'CHAN'])
+  writeEvent(db, node, input)
+  appendChild(owner, node, owner.tag === 'FAM' ? ['CHIL', 'NOTE', 'SNOTE', 'SOUR', 'OBJE', 'CHAN'] : ['FAMC', 'FAMS', 'NOTE', 'SNOTE', 'SOUR', 'OBJE', 'CHAN'])
   return node
 }
 
@@ -161,8 +247,8 @@ export function createPerson(db: Database, input: NewPersonInput): string {
   const id = nextId(db, 'I')
   const indi = makeNode(0, 'INDI', '', [], id)
   writeIdentity(indi, input)
-  if (input.birthDate || input.birthPlace) addEvent(indi, { tag: 'BIRT', date: input.birthDate, place: input.birthPlace, notes: [], citations: [] })
-  if (input.deathDate || input.deathPlace) addEvent(indi, { tag: 'DEAT', date: input.deathDate, place: input.deathPlace, notes: [], citations: [] })
+  if (input.birthDate || input.birthPlace) addEvent(db, indi, { tag: 'BIRT', date: input.birthDate, place: input.birthPlace, notes: [], citations: [] })
+  if (input.deathDate || input.deathPlace) addEvent(db, indi, { tag: 'DEAT', date: input.deathDate, place: input.deathPlace, notes: [], citations: [] })
   insertRoot(db, indi)
   return id
 }
@@ -189,8 +275,12 @@ export function createFamily(db: Database): GNode {
 
 export function linkSpouse(db: Database, fam: GNode, personId: string, role: 'HUSB' | 'WIFE') {
   const existing = child(fam, role)
-  if (existing && existing.pointer !== personId) throw new Error(role === 'HUSB' ? 'Cette famille a déjà un père / époux.' : 'Cette famille a déjà une mère / épouse.')
-  if (!existing) {
+  if (existing?.pointer && existing.pointer !== personId) throw new Error(role === 'HUSB' ? 'Cette famille a déjà un père / époux.' : 'Cette famille a déjà une mère / épouse.')
+  if (existing && !existing.pointer) {
+    // Place tenue par un conjoint sans fiche (HUSB @VOID@, GEDCOM 7) : la personne la prend
+    existing.value = personId
+    existing.pointer = personId
+  } else if (!existing) {
     const node = makeNode(1, role, personId)
     // HUSB puis WIFE en tête de famille
     const idx = role === 'HUSB' ? 0 : fam.children.findIndex((c) => c.tag !== 'HUSB')
@@ -219,7 +309,7 @@ export function addParent(db: Database, childId: string, parentId: string, role?
   const indi = indiNode(db, childId)
   const famId = children(indi, 'FAMC')[0]?.pointer ?? [...db.families.values()].find((f) => f.children.includes(childId))?.id
   let fam = famId ? famNode(db, famId) : undefined
-  if (fam && child(fam, r)) {
+  if (fam && child(fam, r)?.pointer) {
     throw new Error(r === 'HUSB' ? 'Cette personne a déjà un père. Détachez-le d’abord.' : 'Cette personne a déjà une mère. Détachez-la d’abord.')
   }
   if (!fam) {
@@ -261,7 +351,8 @@ export function addSibling(db: Database, personId: string, siblingId: string) {
 
 /** Supprime une famille devenue vide (au plus un membre et aucun événement). */
 function cleanupFamily(db: Database, fam: GNode) {
-  const members = fam.children.filter((c) => ['HUSB', 'WIFE', 'CHIL'].includes(c.tag))
+  // Seuls les membres ayant une fiche comptent (un « CHIL @VOID@ » de GEDCOM 7 ne désigne personne dans l'arbre)
+  const members = fam.children.filter((c) => ['HUSB', 'WIFE', 'CHIL'].includes(c.tag) && c.pointer)
   const meaningful = fam.children.some((c) => !['HUSB', 'WIFE', 'CHIL', 'CHAN', '_UID', 'RIN'].includes(c.tag))
   if (members.length > 1 || meaningful) return
   for (const m of members) {
@@ -305,65 +396,112 @@ export function deletePerson(db: Database, id: string) {
 
 export interface MediaInput {
   file: string
+  /** extension du fichier (jpg, pdf…) */
   form?: string
+  /** type MIME, si le navigateur le connaît */
+  mime?: string
   title?: string
   primary?: boolean
   /** type de document (acte de naissance, recensement, photo…) */
   type?: string
 }
 
-/** Type de document en 5.5.1 : OBJE > FILE > FORM > MEDI. Les anciennes variantes (TYPE) sont remplacées. */
-function writeMediaType(target: GNode, type: string | undefined) {
-  const file = child(target, 'FILE')
-  if (!file) return setSub(target, 'TYPE', type)
+const mediaRecord = (db: Database, link: GNode) => (link.pointer ? db.roots.find((r) => r.tag === 'OBJE' && r.xref === link.pointer) : undefined)
+
+/**
+ * Type de document : OBJE > FILE > FORM > MEDI ; les anciennes variantes (TYPE) sont remplacées.
+ * En GEDCOM 7, MEDI est une liste fermée : « Photo » s'écrit MEDI PHOTO, un type libre MEDI OTHER > PHRASE.
+ */
+function writeMediaType(db: Database, target: GNode, file: GNode | undefined, type: string | undefined) {
+  const t = type?.trim() ?? ''
+  if (!file) return setSub(target, 'TYPE', t)
   let form = child(file, 'FORM')
-  if (!form && type?.trim()) {
+  if (!form && t) {
     const ext = file.value.trim().split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? ''
-    form = makeNode(file.level + 1, 'FORM', ext.length <= 4 ? ext : '')
+    form = makeNode(file.level + 1, 'FORM', db.v7 ? mimeOfExt(ext) : ext.length <= 4 ? ext : '')
     file.children.unshift(form)
   }
   if (form) {
     form.children = form.children.filter((c) => c.tag !== 'TYPE')
-    setSub(form, 'MEDI', type)
+    const code = db.v7 && t ? Object.keys(MEDI_FR).find((k) => MEDI_FR[k].toLowerCase() === t.toLowerCase()) ?? 'OTHER' : undefined
+    setSub(form, 'MEDI', code ?? t)
+    const medi = child(form, 'MEDI')
+    if (medi) setSub(medi, 'PHRASE', code && MEDI_FR[code].toLowerCase() !== t.toLowerCase() ? t : undefined)
   }
   target.children = target.children.filter((c) => c.tag !== 'TYPE' && c.tag !== '_TYPE')
 }
 
-function clearPrimary(owner: GNode) {
-  for (const o of children(owner, 'OBJE')) o.children = o.children.filter((c) => c.tag !== '_PRIM')
+/** Photo principale : _PRIM sur le lien ; « _PRIM N » ne sert qu'à contredire un _PRIM Y porté par l'enregistrement partagé. */
+function setPrimary(db: Database, link: GNode, on: boolean) {
+  link.children = link.children.filter((c) => c.tag !== '_PRIM')
+  const inherited = /^y/i.test(val(mediaRecord(db, link), '_PRIM') ?? '')
+  if (on !== inherited) link.children.push(makeNode(link.level + 1, '_PRIM', on ? 'Y' : 'N'))
 }
 
-/** Ajoute un média (structure GEDCOM 5.5.1 : OBJE > FILE > FORM / TITL). */
-export function addMedia(owner: GNode, input: MediaInput): GNode {
+function clearPrimary(db: Database, owner: GNode) {
+  for (const o of children(owner, 'OBJE')) setPrimary(db, o, false)
+}
+
+/** Chemin local → référence d'URL (GEDCOM 7) : chaque segment est encodé ; une adresse web est gardée telle quelle. */
+const fileReference = (path: string) => (/^[a-z][a-z0-9+.-]*:/i.test(path) ? path : path.split('/').map(encodeURIComponent).join('/'))
+
+/**
+ * Ajoute un média. Jusqu'en 5.5.1 : OBJE en ligne (OBJE > FILE > FORM / TITL).
+ * En GEDCOM 7 : enregistrement OBJE partagé (FORM = type MIME), cité par pointeur.
+ */
+export function addMedia(db: Database, owner: GNode, input: MediaInput): GNode {
   const l = owner.level + 1
-  const file = makeNode(l + 1, 'FILE', input.file)
-  if (input.form) file.children.push(makeNode(l + 2, 'FORM', input.form))
-  if (input.title?.trim()) file.children.push(makeNode(l + 2, 'TITL', input.title.trim()))
-  const obje = makeNode(l, 'OBJE', '', [file])
-  writeMediaType(obje, input.type)
-  if (input.primary) {
-    clearPrimary(owner)
-    obje.children.push(makeNode(l + 1, '_PRIM', 'Y'))
+  const title = input.title?.trim()
+  let link: GNode
+  if (db.v7) {
+    const file = makeNode(1, 'FILE', fileReference(input.file), [makeNode(2, 'FORM', input.mime || mimeOfExt(input.form ?? ''))])
+    if (title) file.children.push(makeNode(2, 'TITL', title))
+    const record = makeNode(0, 'OBJE', '', [file], nextId(db, 'O'))
+    writeMediaType(db, record, file, input.type)
+    insertRoot(db, record)
+    link = makeNode(l, 'OBJE', record.xref!)
+  } else {
+    const file = makeNode(l + 1, 'FILE', input.file)
+    if (input.form) file.children.push(makeNode(l + 2, 'FORM', input.form))
+    if (title) file.children.push(makeNode(l + 2, 'TITL', title))
+    link = makeNode(l, 'OBJE', '', [file])
+    writeMediaType(db, link, file, input.type)
   }
-  appendChild(owner, obje, ['CHAN'])
-  return obje
+  if (input.primary) {
+    clearPrimary(db, owner)
+    setPrimary(db, link, true)
+  }
+  appendChild(owner, link, ['CHAN'])
+  return link
 }
 
-/** Modifie le titre, le type et le statut « photo principale » d'un média existant. */
-export function writeMedia(owner: GNode, obje: GNode, record: GNode | undefined, input: { title?: string; primary?: boolean; type?: string }) {
-  const target = record ?? obje
-  writeMediaType(target, input.type)
-  const file = child(target, 'FILE')
-  // Le titre peut être sous FILE (5.5.1) ou directement sous OBJE (5.5) : on garde l'emplacement existant
-  if (file && !child(target, 'TITL')) setSub(file, 'TITL', input.title)
-  else setSub(target, 'TITL', input.title)
-  if (input.primary) clearPrimary(owner)
-  obje.children = obje.children.filter((c) => c.tag !== '_PRIM')
-  if (input.primary) obje.children.push(makeNode(obje.level + 1, '_PRIM', 'Y'))
+/** Modifie le titre, le type et le statut « photo principale » d'un média existant ; ce qui n'a pas changé n'est pas réécrit. */
+export function writeMedia(db: Database, owner: GNode, media: Media, input: { title?: string; primary?: boolean; type?: string }) {
+  const link = media.node
+  if (!link) return
+  const target = media.record ?? link
+  const file = media.fileNode ?? child(target, 'FILE')
+  if ((input.type?.trim() ?? '') !== (media.type ?? '')) writeMediaType(db, target, file, input.type)
+  if ((input.title?.trim() ?? '') !== (media.title ?? '')) {
+    const linkTitle = media.record ? child(link, 'TITL') : undefined
+    // GEDCOM 7 : le titre porté par le lien l'emporte ; sinon il est sous FILE (5.5.1, 7.0) ou directement sous OBJE (5.5)
+    if (linkTitle && linkTitle.value.trim() === media.title) setSub(link, 'TITL', input.title)
+    else if (file && !child(target, 'TITL')) setSub(file, 'TITL', input.title)
+    else setSub(target, 'TITL', input.title)
+  }
+  if (!!input.primary !== !!media.primary) {
+    if (input.primary) clearPrimary(db, owner)
+    setPrimary(db, link, !!input.primary)
+  }
 }
 
-export function removeMedia(owner: GNode, obje: GNode) {
+/** Retire un média de son propriétaire ; l'enregistrement OBJE partagé est supprimé quand plus rien ne le cite. */
+export function removeMedia(db: Database, owner: GNode, obje: GNode) {
   removeChild(owner, obje)
+  const record = mediaRecord(db, obje)
+  if (!record) return
+  const cited = (n: GNode): boolean => (n.tag === 'OBJE' && n.pointer === record.xref) || n.children.some(cited)
+  if (!db.roots.some(cited)) removeRoot(db, record)
 }
 
 // ——— Sources ———
@@ -373,7 +511,8 @@ export interface SourceInput {
   author?: string
   publication?: string
   text?: string
-  note?: string
+  /** absent : les notes de la source ne sont pas modifiées */
+  notes?: string[]
 }
 
 export function writeSource(db: Database, input: SourceInput, id?: string): string {
@@ -382,11 +521,19 @@ export function writeSource(db: Database, input: SourceInput, id?: string): stri
     node = makeNode(0, 'SOUR', '', [], nextId(db, 'S'))
     insertRoot(db, node)
   }
-  setSub(node, 'TITL', input.title, ['AUTH', 'PUBL', 'TEXT', 'NOTE', 'REPO', 'CHAN'])
-  setSub(node, 'AUTH', input.author, ['PUBL', 'TEXT', 'NOTE', 'REPO', 'CHAN'])
-  setSub(node, 'PUBL', input.publication, ['TEXT', 'NOTE', 'REPO', 'CHAN'])
-  setSub(node, 'TEXT', input.text, ['NOTE', 'REPO', 'CHAN'])
-  writeNotes(node, input.note ? [input.note] : [])
+  const after = ['NOTE', 'SNOTE', 'REPO', 'OBJE', 'CHAN']
+  // Une source sans TITL est affichée sous son titre abrégé (ABBR) : il n'est pas recopié en titre s'il n'a pas changé
+  if (input.title.trim() !== (val(node, 'TITL') ?? val(node, 'ABBR') ?? node.xref)) setSub(node, 'TITL', input.title, ['AUTH', 'PUBL', 'TEXT', ...after])
+  setSub(node, 'AUTH', input.author, ['PUBL', 'TEXT', ...after])
+  setSub(node, 'PUBL', input.publication, ['TEXT', ...after])
+  // Texte inchangé : laissé tel quel (plusieurs TEXT, texte HTML d'un fichier GEDCOM 7…)
+  const texts = children(node, 'TEXT')
+  const text = input.text?.trim() ?? ''
+  if (text !== (joinTexts(texts, db.v7) ?? '')) {
+    node.children = node.children.filter((c) => c.tag !== 'TEXT')
+    setSub(node, 'TEXT', escapeAt(text), after)
+  }
+  if (input.notes) writeNotes(db, node, input.notes)
   return node.xref!
 }
 
@@ -413,7 +560,7 @@ export function freshHeader(): GNode {
   ])
 }
 
-/** Prépare l'export : encodage déclaré UTF-8, date d'export à jour, TRLR présent. */
+/** Prépare l'export : encodage déclaré UTF-8 (sauf en GEDCOM 7, toujours en UTF-8 et sans CHAR), date d'export à jour, TRLR présent. */
 export function prepareExport(roots: GNode[]): GNode[] {
   const out = [...roots]
   let head = out.find((r) => r.tag === 'HEAD')
@@ -424,7 +571,7 @@ export function prepareExport(roots: GNode[]): GNode[] {
     head = structuredClone(head)
     out[out.findIndex((r) => r.tag === 'HEAD')] = head
     const fresh = freshHeader()
-    setSub(head, 'CHAR', 'UTF-8')
+    if (!isV7(roots)) setSub(head, 'CHAR', 'UTF-8')
     setSub(head, 'DATE', child(fresh, 'DATE')!.value)
   }
   if (!out.some((r) => r.tag === 'TRLR')) out.push(makeNode(0, 'TRLR'))

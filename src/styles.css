@@ -258,6 +258,11 @@ a.chip:hover { text-decoration: none; transform: translateY(-1px); box-shadow: v
 .citations { list-style: none; padding: 0; margin: 6px 0 0; font-size: 0.85rem; }
 .citations li { margin: 3px 0; }
 .cite-icon { margin-right: 5px; }
+.citations .note { font-size: 0.85rem; margin: 4px 0 4px 1.4em; }
+.citations .tl-media { margin: 4px 0 6px 1.4em; }
+.repo { margin: 0.5rem 0; }
+.index-page > .card + .card { margin-top: 14px; }
+.repo p { margin: 0.15rem 0; }
 blockquote { margin: 4px 0 4px 1.4em; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted); white-space: pre-wrap; }
 
 .timeline { list-style: none; margin: 0; padding: 0; position: relative; }

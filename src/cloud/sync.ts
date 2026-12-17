@@ -10,7 +10,7 @@
 import { frenchError } from './errors'
 import type { User } from '@supabase/supabase-js'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Database } from '../gedcom/model'
+import { mediaFiles, type Database } from '../gedcom/model'
 import { serializeAll, type GNode } from '../gedcom/parse'
 import { isRemote, mediaBlob, setRemoteMedia } from '../media'
 import { getPref, setPref } from '../storage'
@@ -61,15 +61,9 @@ export function writeBinding(localId: string, b: Binding | null) {
   setPref(`cloud:${localId}`, b ? JSON.stringify(b) : null)
 }
 
-/** Tous les chemins de fichiers médias locaux (OBJE > FILE) cités dans l'arbre. */
+/** Tous les chemins de fichiers médias locaux (OBJE > FILE) cités dans l'arbre ; les adresses web sont exclues. */
 export function mediaFilesOf(roots: GNode[]): string[] {
-  const out = new Set<string>()
-  const walk = (n: GNode) => {
-    if (n.tag === 'FILE' && n.value.trim() && !isRemote(n.value.trim())) out.add(n.value.trim())
-    n.children.forEach(walk)
-  }
-  roots.forEach(walk)
-  return [...out]
+  return mediaFiles(roots).filter((f) => !isRemote(f))
 }
 
 interface Options {

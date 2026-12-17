@@ -1,11 +1,11 @@
-// Import d'une archive .zip contenant un fichier GEDCOM et ses médias.
+// Import d'une archive contenant un fichier GEDCOM et ses médias : .zip, ou GEDZIP (.gdz) de GEDCOM 7.
 
 import { unzipSync } from 'fflate'
+import { mimeOfExt } from './gedcom/text'
 
-const MIME: Record<string, string> = {
-  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
-  svg: 'image/svg+xml', avif: 'image/avif', tif: 'image/tiff', tiff: 'image/tiff', pdf: 'application/pdf',
-}
+/** Extensions des fichiers d'arbre acceptés (GEDCOM seul, ou archive avec ses médias). */
+export const TREE_FILE = /\.(ged|gedcom|zip|gdz)$/i
+export const TREE_ACCEPT = '.ged,.gedcom,.zip,.gdz,text/plain,application/zip'
 
 export const isZip = (buffer: ArrayBuffer) => {
   const b = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength))
@@ -13,24 +13,33 @@ export const isZip = (buffer: ArrayBuffer) => {
 }
 
 export interface Archive {
+  /** nom à donner à l'arbre : celui du .ged, ou celui de l'archive quand le .ged porte un nom générique */
   gedName: string
   ged: ArrayBuffer
   media: { path: string; blob: Blob }[]
 }
 
-export function readArchive(buffer: ArrayBuffer): Archive {
+/** @param archiveName nom du fichier d'archive : un GEDZIP contient toujours « gedcom.ged », qui ne dit rien de l'arbre */
+export function readArchive(buffer: ArrayBuffer, archiveName?: string): Archive {
   const entries = unzipSync(new Uint8Array(buffer), {
     filter: (f) => !f.name.endsWith('/') && !f.name.startsWith('__MACOSX/') && !/(^|\/)\./.test(f.name),
   })
   const names = Object.keys(entries)
-  const gedName = names.find((n) => /\.(ged|gedcom)$/i.test(n))
+  const geds = names.filter((n) => /\.(ged|gedcom)$/i.test(n))
+  // GEDZIP : « gedcom.ged » à la racine ; sinon le fichier GEDCOM le moins enfoui dans l'archive
+  const gedName = geds.find((n) => n.toLowerCase() === 'gedcom.ged') ?? geds.sort((a, b) => a.split('/').length - b.split('/').length)[0]
   if (!gedName) throw new Error('Aucun fichier .ged dans cette archive.')
   const g = entries[gedName]
   const media = names
     .filter((n) => n !== gedName)
     .map((path) => {
       const ext = path.split('.').pop()?.toLowerCase() ?? ''
-      return { path, blob: new Blob([entries[path]], { type: MIME[ext] ?? 'application/octet-stream' }) }
+      return { path, blob: new Blob([entries[path]], { type: mimeOfExt(ext) }) }
     })
-  return { gedName: gedName.split('/').pop()!, ged: g.buffer.slice(g.byteOffset, g.byteOffset + g.byteLength) as ArrayBuffer, media }
+  const base = gedName.split('/').pop()!
+  return {
+    gedName: archiveName && /^gedcom\.ged$/i.test(base) ? archiveName : base,
+    ged: g.buffer.slice(g.byteOffset, g.byteOffset + g.byteLength) as ArrayBuffer,
+    media,
+  }
 }

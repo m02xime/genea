@@ -1,31 +1,55 @@
 // Construction d'un modèle exploitable (individus, familles, sources, lieux) à partir des nœuds GEDCOM.
 
 import { parseDate, yearLabel, type GDate } from './dates'
-import { child, children, parseLines, val, type GNode } from './parse'
+import { child, children, isV7, isVoid, parseLines, val, type GNode } from './parse'
+import { filePath, formatAge, textOf, unescapeAt } from './text'
 
 export type Sex = 'M' | 'F' | 'U'
 
 export interface Citation {
   node?: GNode
+  /** source citée ; absent pour une citation en texte libre (5.5.1) ou sans enregistrement (SOUR @VOID@, GEDCOM 7) */
   sourceId?: string
   title?: string
   page?: string
+  /** transcriptions ou extraits (DATA > TEXT, un ou plusieurs) */
   text?: string
+  /** fiabilité, de 0 (non fiable) à 3 (preuve directe) : QUAY */
   quality?: string
+  /** date du document cité (DATA > DATE) */
+  date?: GDate
+  /** événement que la source atteste et rôle de la personne dans l'acte (EVEN > ROLE) : « Naissance (enfant) » */
+  event?: string
+  notes: string[]
+  /** documents joints à la citation (scan de l'acte…) */
+  media: Media[]
+}
+
+/** Zone de l'image à afficher (CROP d'un lien GEDCOM 7), en pixels de l'image d'origine. */
+export interface Crop {
+  top: number
+  left: number
+  width?: number
+  height?: number
 }
 
 export interface Media {
+  /** chemin du fichier ou adresse web (en GEDCOM 7, la référence d'URL du FILE est décodée) */
   file: string
   title?: string
+  /** format : extension (jpg) jusqu'en 5.5.1, type MIME (image/jpeg) en GEDCOM 7 */
   form?: string
   /** photo principale (_PRIM Y), utilisée comme portrait */
   primary?: boolean
-  /** type de document : acte de naissance, recensement, photo… (FORM > MEDI) */
+  /** type de document : acte de naissance, recensement, photo… (FORM > MEDI, avec PHRASE en GEDCOM 7) */
   type?: string
-  /** nœud OBJE rattaché au propriétaire (individu, événement…) */
+  crop?: Crop
+  /** nœud OBJE rattaché au propriétaire (individu, événement, citation, source…) */
   node?: GNode
-  /** enregistrement OBJE partagé (0 @O1@ OBJE) quand le média est cité par pointeur */
+  /** enregistrement OBJE partagé (0 @O1@ OBJE) quand le média est cité par pointeur — toujours le cas en GEDCOM 7 */
   record?: GNode
+  /** nœud FILE décrit : un même OBJE peut regrouper plusieurs fichiers */
+  fileNode?: GNode
 }
 
 export interface GEvent {
@@ -55,7 +79,10 @@ export interface ParentLink {
 
 /** Relation hors filiation déclarée par ASSO : parrain, témoin, voisin… */
 export interface Association {
-  personId: string
+  /** absent quand la personne n'est pas dans l'arbre (ASSO @VOID@, GEDCOM 7) : elle est alors seulement nommée */
+  personId?: string
+  /** nom en clair d'une personne absente de l'arbre (ASSO @VOID@ > PHRASE) */
+  name?: string
   /** rôle de personId vis-à-vis de la personne de la fiche, en clair (« parrain », « témoin ») */
   role: string
   /** événement concerné (« Baptême 1850 »), si l'ASSO y est rattachée */
@@ -102,12 +129,33 @@ export interface Family {
   node: GNode
 }
 
+/** Dépôt d'archives où se trouve une source (SOUR > REPO), avec ses cotes. */
+export interface Repository {
+  /** enregistrement REPO ; absent quand le dépôt n'est décrit que par une note ou une cote (REPO @VOID@) */
+  id?: string
+  name?: string
+  address?: string
+  web?: string
+  /** cotes dans ce dépôt (CALN), avec le support éventuel : « 2 E 1234 (microfilm) » */
+  callNumbers: string[]
+  notes: string[]
+}
+
 export interface Source {
   id: string
   title: string
+  /** titre abrégé (ABBR), quand il s'ajoute au titre */
+  abbreviation?: string
   author?: string
   publication?: string
   text?: string
+  /** organisme producteur (DATA > AGNC) */
+  agency?: string
+  /** événements couverts (DATA > EVEN) : « Naissance, Décès · de 1793 à 1902 · Lyon » */
+  coverage: string[]
+  repositories: Repository[]
+  /** documents joints à la source elle-même (couverture du registre…) */
+  media: Media[]
   notes: string[]
   node: GNode
 }
@@ -122,6 +170,8 @@ export interface PlaceRef {
 export interface Database {
   /** arbre GEDCOM d'origine : source de vérité, modifiée par l'éditeur */
   roots: GNode[]
+  /** fichier GEDCOM 7 : les modifications sont écrites dans les structures de cette version */
+  v7: boolean
   header: Record<string, string | undefined>
   persons: Map<string, Person>
   families: Map<string, Family>
@@ -175,8 +225,18 @@ const IGNORED_INDI = new Set([
   'ASSO', 'ALIA', 'ANCI', 'DESI', 'RESN', 'EXID', 'NO', '_UPD', 'CREA', '_CREA',
 ])
 
-/** Texte GEDCOM : « @@ » est l'échappement d'un « @ » littéral. */
-const unescapeAt = (s: string) => s.replace(/@@/g, '@')
+/** Sous-balises de note : NOTE (texte, ou pointeur en 5.5.1) et SNOTE (pointeur vers une note partagée, GEDCOM 7). */
+export const noteNodes = (n: GNode) => n.children.filter((x) => x.tag === 'NOTE' || x.tag === 'SNOTE')
+
+/** Texte d'une note, en ligne ou partagée (`record` retrouve l'enregistrement visé par un pointeur). */
+export function noteText(n: GNode, record: (id: string) => GNode | undefined, v7: boolean): string {
+  const target = n.pointer ? record(n.pointer) : isVoid(n) ? undefined : n
+  return target ? textOf(target, v7) : ''
+}
+
+/** Transcriptions d'une citation : DATA > TEXT (5.5.1 et 7.0), ou TEXT directement sous SOUR (anciens fichiers). */
+export const citationTextNodes = (s: GNode) => [...children(child(s, 'DATA'), 'TEXT'), ...children(s, 'TEXT')]
+export const joinTexts = (nodes: GNode[], v7: boolean) => nodes.map((t) => textOf(t, v7)).filter(Boolean).join('\n\n') || undefined
 
 export function normalize(s: string): string {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/œ/g, 'oe').replace(/æ/g, 'ae').toLowerCase()
@@ -203,11 +263,60 @@ function parseCoord(v?: string): number | undefined {
   return m[1] && /[SWO]/i.test(m[1]) ? -n : n
 }
 
-/** Type de document : FORM > MEDI (5.5.1), FORM > TYPE (5.5) ou TYPE directement sous OBJE. */
-function mediaType(obje: GNode): string | undefined {
-  const file = child(obje, 'FILE')
+/** Supports normalisés (MEDI : liste fermée en GEDCOM 7, mêmes mots en minuscules en 5.5.1), en français. */
+export const MEDI_FR: Record<string, string> = {
+  AUDIO: 'Enregistrement audio', BOOK: 'Livre', CARD: 'Fiche', ELECTRONIC: 'Document numérique', FICHE: 'Microfiche',
+  FILM: 'Microfilm', MAGAZINE: 'Magazine', MANUSCRIPT: 'Manuscrit', MAP: 'Carte', NEWSPAPER: 'Article de presse',
+  PHOTO: 'Photo', TOMBSTONE: 'Pierre tombale', VIDEO: 'Vidéo', OTHER: 'Autre document',
+}
+const mediLabel = (v?: string) => (v ? MEDI_FR[v.toUpperCase()] ?? v : undefined)
+
+/** Support d'un MEDI : la précision libre (PHRASE, GEDCOM 7) l'emporte sur la valeur normalisée. */
+const mediOf = (medi: GNode | undefined) => val(medi, 'PHRASE') ?? mediLabel(medi?.value.trim())
+
+/** Type de document : FORM > MEDI (5.5.1 et 7.0), FORM > TYPE (5.5) ou TYPE directement sous OBJE. */
+function mediaType(obje: GNode, file: GNode | undefined): string | undefined {
   const form = child(file, 'FORM') ?? child(obje, 'FORM')
-  return val(form, 'MEDI') ?? val(form, 'TYPE') ?? val(obje, 'TYPE') ?? val(obje, '_TYPE')
+  return mediOf(child(form, 'MEDI')) ?? mediLabel(val(form, 'TYPE') ?? val(obje, 'TYPE') ?? val(obje, '_TYPE'))
+}
+
+/** Zone à afficher d'une image (lien OBJE > CROP > TOP / LEFT / WIDTH / HEIGHT, GEDCOM 7). */
+function cropOf(link: GNode): Crop | undefined {
+  const c = child(link, 'CROP')
+  const num = (tag: string) => {
+    const v = Number(val(c, tag))
+    return Number.isFinite(v) && v > 0 ? v : undefined
+  }
+  const crop = { top: num('TOP') ?? 0, left: num('LEFT') ?? 0, width: num('WIDTH'), height: num('HEIGHT') }
+  return crop.top || crop.left || crop.width || crop.height ? crop : undefined
+}
+
+/**
+ * Adresse sur une ligne. En GEDCOM 7, ADDR contient déjà l'adresse complète :
+ * les sous-balises (ADR1, CITY, POST…) qui la répètent ne sont pas ajoutées une seconde fois.
+ */
+function addressOf(addr: GNode | undefined): string | undefined {
+  if (!addr) return undefined
+  const lines = addr.value.split('\n').map((l) => l.trim()).filter(Boolean)
+  const whole = normalize(lines.join(' '))
+  const extra = addr.children.map((c) => c.value.trim()).filter((v) => v && !whole.includes(normalize(v)))
+  return [...lines, ...extra].join(', ') || undefined
+}
+
+/** Tous les fichiers médias cités dans l'arbre (OBJE > FILE et leurs variantes TRAN), sous leur forme de chemin. */
+export function mediaFiles(roots: GNode[]): string[] {
+  const v7 = isV7(roots)
+  const out = new Set<string>()
+  const walk = (n: GNode) => {
+    if (n.tag === 'OBJE') {
+      for (const f of children(n, 'FILE')) {
+        for (const x of [f, ...children(f, 'TRAN')]) if (x.value.trim()) out.add(filePath(x.value, v7))
+      }
+    }
+    n.children.forEach(walk)
+  }
+  roots.forEach(walk)
+  return [...out]
 }
 
 function parseName(node: GNode) {
@@ -226,71 +335,52 @@ export function parseGedcom(text: string): Database {
 
 /** Construit le modèle à partir des nœuds (appelé à nouveau après chaque modification). */
 export function buildDatabase(roots: GNode[]): Database {
-  const noteRecords = new Map<string, string>()
+  const v7 = isV7(roots)
+  const noteRecords = new Map<string, GNode>()
+  const objects = new Map<string, GNode>()
+  const repoRecords = new Map<string, GNode>()
   const sources = new Map<string, Source>()
-  const objects = new Map<string, Media>()
 
   for (const r of roots) {
     if (!r.xref) continue
-    if (r.tag === 'NOTE' || r.tag === 'SNOTE') noteRecords.set(r.xref, r.value)
-    else if (r.tag === 'OBJE') {
-      const file = child(r, 'FILE')
-      if (file) objects.set(r.xref, { file: file.value.trim(), title: val(r, 'TITL') ?? val(file, 'TITL'), form: val(file, 'FORM') ?? val(r, 'FORM'), type: mediaType(r), primary: /^y/i.test(val(r, '_PRIM') ?? ''), record: r })
-    }
+    if (r.tag === 'NOTE' || r.tag === 'SNOTE') noteRecords.set(r.xref, r)
+    else if (r.tag === 'OBJE') objects.set(r.xref, r)
+    else if (r.tag === 'REPO') repoRecords.set(r.xref, r)
   }
   // NOTE en ligne ou pointeur vers une note partagée ; SNOTE : pointeur vers une note partagée (GEDCOM 7)
-  const resolveNotes = (n: GNode) =>
-    n.children
-      .filter((x) => x.tag === 'NOTE' || x.tag === 'SNOTE')
-      .map((x) => unescapeAt((x.pointer ? noteRecords.get(x.pointer) ?? '' : x.value).trim()))
-      .filter(Boolean)
+  const resolveNotes = (n: GNode) => noteNodes(n).map((x) => noteText(x, (id) => noteRecords.get(id), v7)).filter(Boolean)
 
-  for (const r of roots) {
-    if (r.tag !== 'SOUR' || !r.xref) continue
-    sources.set(r.xref, {
-      id: r.xref,
-      title: val(r, 'TITL') ?? val(r, 'ABBR') ?? r.xref,
-      author: val(r, 'AUTH'),
-      publication: val(r, 'PUBL'),
-      text: val(r, 'TEXT'),
-      notes: resolveNotes(r),
-      node: r,
-    })
-  }
-
-  const citedBy = new Map<string, Set<string>>()
-  const citations = (n: GNode, owner: string): Citation[] =>
-    children(n, 'SOUR').map((s) => {
-      if (s.pointer) {
-        if (!citedBy.has(s.pointer)) citedBy.set(s.pointer, new Set())
-        citedBy.get(s.pointer)!.add(owner)
-        const data = child(s, 'DATA')
-        return {
-          node: s,
-          sourceId: s.pointer,
-          title: sources.get(s.pointer)?.title,
-          page: val(s, 'PAGE'),
-          text: val(data, 'TEXT') ?? val(s, 'TEXT'),
-          quality: val(s, 'QUAY'),
-        }
-      }
-      return { node: s, title: s.value.trim() || undefined, page: val(s, 'PAGE'), text: val(s, 'TEXT') }
-    })
+  /** Un média par fichier de l'OBJE (enregistrement partagé, ou OBJE en ligne des versions 5.x). */
+  const filesOf = (obje: GNode): Media[] =>
+    children(obje, 'FILE')
+      .filter((f) => f.value.trim())
+      .map((f) => ({
+        file: filePath(f.value, v7),
+        title: val(f, 'TITL') ?? val(obje, 'TITL'),
+        form: val(f, 'FORM') ?? val(obje, 'FORM'),
+        type: mediaType(obje, f),
+        fileNode: f,
+      }))
 
   const media = (n: GNode): Media[] =>
-    children(n, 'OBJE')
-      .map((o): Media | undefined => {
-        const prim = val(o, '_PRIM')
-        if (o.pointer) {
-          const rec = objects.get(o.pointer)
-          return rec && { ...rec, node: o, primary: prim ? /^y/i.test(prim) : rec.primary }
-        }
-        const file = child(o, 'FILE')
-        return file
-          ? { file: file.value.trim(), title: val(o, 'TITL') ?? val(file, 'TITL'), form: val(file, 'FORM') ?? val(o, 'FORM'), type: mediaType(o), primary: /^y/i.test(prim ?? ''), node: o }
-          : undefined
-      })
-      .filter((m): m is Media => !!m && !!m.file)
+    children(n, 'OBJE').flatMap((o): Media[] => {
+      const record = o.pointer ? objects.get(o.pointer) : undefined
+      // Pointeur sans enregistrement (ou @VOID@) : rien à afficher
+      if (!record && (o.pointer || isVoid(o))) return []
+      const prim = val(o, '_PRIM') ?? val(record, '_PRIM')
+      // GEDCOM 7 : le lien peut porter son propre titre (prioritaire) et un cadrage de l'image
+      const linkTitle = record ? val(o, 'TITL') : undefined
+      const crop = record ? cropOf(o) : undefined
+      return filesOf(record ?? o).map((m, i) => ({
+        ...m,
+        title: i === 0 ? linkTitle ?? m.title : m.title ?? linkTitle,
+        // la photo principale et le cadrage désignent le premier fichier de l'objet
+        primary: i === 0 && /^y/i.test(prim ?? ''),
+        crop: i === 0 ? crop : undefined,
+        node: o,
+        record,
+      }))
+    })
 
   /** Date d'un événement, avec sa formulation libre éventuelle (GEDCOM 7 : DATE > PHRASE). */
   const eventDate = (d: GNode | undefined): GDate | undefined => {
@@ -300,11 +390,89 @@ export function buildDatabase(roots: GNode[]): Database {
     return date ? { ...date, text: `${date.text} (${phrase})` } : { raw: phrase, text: phrase, sort: 0, approx: true }
   }
 
+  /** Rôle déclaré : RELA (5.5.1), ROLE avec sa précision libre (ROLE OTHER > PHRASE, GEDCOM 7). */
+  const roleOf = (n: GNode) => {
+    const role = child(n, 'ROLE')
+    return roleLabel(val(n, 'RELA') ?? val(role, 'PHRASE') ?? (role?.value.trim() || undefined) ?? val(n, 'TYPE') ?? 'relation')
+  }
+
+  /** Dépôt d'archives cité par une source : enregistrement REPO, cotes (CALN) et notes du lien. */
+  const repository = (ref: GNode): Repository | undefined => {
+    const record = ref.pointer ? repoRecords.get(ref.pointer) : undefined
+    const callNumbers = children(ref, 'CALN')
+      .map((c) => {
+        const support = mediOf(child(c, 'MEDI'))
+        return [c.value.trim(), support && `(${support.toLowerCase()})`].filter(Boolean).join(' ')
+      })
+      .filter(Boolean)
+    const notes = [...resolveNotes(ref), ...(record ? resolveNotes(record) : [])]
+    const inline = !ref.pointer && !isVoid(ref) ? ref.value.trim() || undefined : undefined
+    const name = record ? val(record, 'NAME') ?? record.xref : inline
+    if (!name && !callNumbers.length && !notes.length) return undefined
+    return { id: record?.xref, name, address: addressOf(child(record, 'ADDR')), web: val(record, 'WWW'), callNumbers, notes }
+  }
+
+  /** Ce que couvre une source (DATA > EVEN) : types d'événements, période, lieu. */
+  const coverage = (e: GNode) =>
+    [
+      e.value.split(',').map((t) => t.trim()).filter(Boolean).map((t) => EVENT_LABELS[t.toUpperCase()] ?? t).join(', '),
+      eventDate(child(e, 'DATE'))?.text,
+      val(e, 'PLAC') && splitPlace(val(e, 'PLAC')!).name,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+
+  for (const r of roots) {
+    if (r.tag !== 'SOUR' || !r.xref) continue
+    const data = child(r, 'DATA')
+    const title = val(r, 'TITL')
+    sources.set(r.xref, {
+      id: r.xref,
+      title: title ?? val(r, 'ABBR') ?? r.xref,
+      abbreviation: title ? val(r, 'ABBR') : undefined,
+      author: val(r, 'AUTH'),
+      publication: val(r, 'PUBL'),
+      text: joinTexts(children(r, 'TEXT'), v7),
+      agency: val(data, 'AGNC'),
+      coverage: children(data, 'EVEN').map(coverage).filter(Boolean),
+      repositories: children(r, 'REPO').map(repository).filter((x): x is Repository => !!x),
+      media: media(r),
+      notes: resolveNotes(r),
+      node: r,
+    })
+  }
+
+  const citedBy = new Map<string, Set<string>>()
+  const citations = (n: GNode, owner: string): Citation[] =>
+    children(n, 'SOUR').map((s): Citation => {
+      const even = child(s, 'EVEN')
+      const evenTag = even?.value.trim()
+      const evenLabel = evenTag && (val(even, 'PHRASE') ?? EVENT_LABELS[evenTag.toUpperCase()] ?? evenTag)
+      const evenRole = even && child(even, 'ROLE') ? roleOf(even) : undefined
+      const details = {
+        node: s,
+        page: val(s, 'PAGE'),
+        text: joinTexts(citationTextNodes(s), v7),
+        quality: val(s, 'QUAY'),
+        date: eventDate(child(child(s, 'DATA'), 'DATE')),
+        event: evenLabel && evenRole ? `${evenLabel} (${evenRole})` : evenLabel || evenRole,
+        notes: resolveNotes(s),
+        media: media(s),
+      }
+      if (s.pointer) {
+        if (!citedBy.has(s.pointer)) citedBy.set(s.pointer, new Set())
+        citedBy.get(s.pointer)!.add(owner)
+        return { ...details, sourceId: s.pointer, title: sources.get(s.pointer)?.title }
+      }
+      // Sans enregistrement : texte libre (5.5.1), ou SOUR @VOID@ (GEDCOM 7) dont PAGE décrit la source
+      return { ...details, title: isVoid(s) ? undefined : unescapeAt(s.value, v7).trim() || undefined }
+    })
+
   const parseEvent = (n: GNode, owner: string): GEvent => {
     const type = val(n, 'TYPE')
     let label = EVENT_LABELS[n.tag] ?? n.tag.replace(/^_/, '').toLowerCase().replace(/^./, (c) => c.toUpperCase())
     if ((n.tag === 'EVEN' || n.tag === 'FACT') && type) label = type.charAt(0).toUpperCase() + type.slice(1)
-    const addr = child(n, 'ADDR')
+    const age = child(n, 'AGE')
     const map = child(child(n, 'PLAC'), 'MAP')
     const lat = parseCoord(val(map, 'LATI')), lon = parseCoord(val(map, 'LONG'))
     return {
@@ -316,9 +484,10 @@ export function buildDatabase(roots: GNode[]): Database {
       place: val(n, 'PLAC'),
       coords: lat !== undefined && lon !== undefined && (lat || lon) ? [lat, lon] : undefined,
       value: n.value.trim() && n.value.trim() !== 'Y' ? n.value.trim() : undefined,
-      age: val(n, 'AGE'),
+      // « 25y 3m » en clair, avec la précision libre éventuelle (AGE > PHRASE, GEDCOM 7)
+      age: [age?.value.trim() && formatAge(age.value), val(age, 'PHRASE')].filter(Boolean).join(' — ') || undefined,
       cause: val(n, 'CAUS'),
-      address: addr ? [addr.value, ...addr.children.map((c) => c.value)].filter(Boolean).join(', ') : undefined,
+      address: addressOf(child(n, 'ADDR')),
       notes: resolveNotes(n),
       citations: citations(n, owner),
       media: media(n),
@@ -355,7 +524,7 @@ export function buildDatabase(roots: GNode[]): Database {
         fams: children(r, 'FAMS').map((c) => c.pointer!).filter(Boolean),
         parentLinks: children(r, 'FAMC')
           .filter((c) => c.pointer)
-          .map((c) => ({ family: c.pointer!, kind: val(c, 'PEDI') })),
+          .map((c) => ({ family: c.pointer!, kind: val(child(c, 'PEDI'), 'PHRASE') ?? val(c, 'PEDI') })),
         associations: [],
         notes: resolveNotes(r),
         citations: citations(r, r.xref),
@@ -424,8 +593,14 @@ export function buildDatabase(roots: GNode[]): Database {
   // Relations ASSO : sur la personne (« X est son parrain ») et, en retour, sur la personne citée (« parrain de Y »)
   const associate = (p: Person, asso: GNode, context?: string) => {
     const other = asso.pointer ? persons.get(asso.pointer) : undefined
-    if (!other || other.id === p.id) return
-    let role = roleLabel(val(asso, 'RELA') ?? val(asso, 'ROLE') ?? val(asso, 'TYPE') ?? 'relation')
+    let role = roleOf(asso)
+    if (!other) {
+      // GEDCOM 7 : personne absente de l'arbre (ASSO @VOID@), seulement nommée par PHRASE
+      const name = isVoid(asso) ? val(asso, 'PHRASE') : undefined
+      if (name && !p.associations.some((a) => a.name === name && a.role === role && a.context === context)) p.associations.push({ name, role, context })
+      return
+    }
+    if (other.id === p.id) return
     // Rôle neutre précisé par le sexe de la personne citée
     if (role === 'parrain ou marraine' && other.sex !== 'U') role = other.sex === 'M' ? 'parrain' : 'marraine'
     p.associations.push({ personId: other.id, role, context })
@@ -492,7 +667,7 @@ export function buildDatabase(roots: GNode[]): Database {
     placeForm: val(child(head, 'PLAC'), 'FORM'),
   }
 
-  return { roots, header, persons, families, sources, personList, surnames, places, placeCoords, citedBy }
+  return { roots, v7, header, persons, families, sources, personList, surnames, places, placeCoords, citedBy }
 }
 
 // ——— Aides de navigation ———

@@ -51,7 +51,8 @@ export function Dashboard({ fileName, encoding, homeId, onReimport }: { fileName
         <h1>Vue d’ensemble</h1>
         <span className="muted small">
           {fileName} · {db.header.source ?? 'logiciel inconnu'}
-          {db.header.date && ` · exporté le ${db.header.date.toLowerCase()}`} · {encoding}
+          {db.header.date && ` · exporté le ${db.header.date.toLowerCase()}`}
+          {db.header.gedcom && ` · GEDCOM ${db.header.gedcom}`} · {encoding}
         </span>
         <button className="btn small" onClick={onReimport} title="Reprendre une nouvelle version du fichier (nouvel export Filae…)">
           ⟳ Mettre à jour depuis un fichier
