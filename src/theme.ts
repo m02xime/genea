@@ -107,6 +107,10 @@ export interface Appearance {
   backdrop: string
   /** voile de la couleur de fond posé sur l'image (0 à 90 %), pour garder le texte lisible */
   veil: number
+  /** date du dernier changement (ms), pour savoir quel appareil a la version la plus récente */
+  updatedAt: number
+  /** identifiant de l'image personnelle (change à chaque nouvelle image) */
+  imageId?: string
 }
 
 const IMAGE_KEY = 'bgImage'
@@ -119,14 +123,22 @@ export function loadAppearance(): Appearance {
     palette: PALETTES.some((p) => p.id === getPref('palette')) ? getPref('palette')! : PALETTES[0].id,
     backdrop: getPref('backdrop') ?? 'aucun',
     veil: Number.isFinite(veil) && getPref('veil') !== null ? Math.min(90, Math.max(0, veil)) : 45,
+    updatedAt: Number(getPref('appearanceAt')) || 0,
+    imageId: getPref('bgImageId') ?? undefined,
   }
 }
+
+/** Deux apparences identiques (hors date) : rien à enregistrer ni à envoyer. */
+export const sameAppearance = (a: Appearance, b: Appearance) =>
+  a.mode === b.mode && a.palette === b.palette && a.backdrop === b.backdrop && a.veil === b.veil && (a.imageId ?? '') === (b.imageId ?? '')
 
 export function saveAppearance(a: Appearance) {
   setPref('theme', a.mode)
   setPref('palette', a.palette === PALETTES[0].id ? null : a.palette)
   setPref('backdrop', a.backdrop === 'aucun' ? null : a.backdrop)
   setPref('veil', String(a.veil))
+  setPref('appearanceAt', a.updatedAt ? String(a.updatedAt) : null)
+  setPref('bgImageId', a.imageId ?? null)
 }
 
 export const customImage = () => getPref(IMAGE_KEY)
@@ -173,7 +185,7 @@ export function applyAppearance(a: Appearance) {
  * Réduit une image choisie par l'utilisateur (1920 px de large au plus, JPEG)
  * pour qu'elle tienne dans les préférences de l'appareil, puis l'enregistre.
  */
-export async function setCustomImage(file: File): Promise<void> {
+export async function setCustomImage(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) throw new Error('Ce fichier n’est pas une image.')
   const url = URL.createObjectURL(file)
   try {
@@ -193,14 +205,22 @@ export async function setCustomImage(file: File): Promise<void> {
       data = canvas.toDataURL('image/jpeg', q)
       if (data.length < 1_500_000) break
     }
-    try {
-      localStorage.setItem('genea.' + IMAGE_KEY, data)
-    } catch {
-      throw new Error('Image trop lourde pour être enregistrée sur cet appareil.')
-    }
+    storeImage(data)
+    return newImageId()
   } finally {
     URL.revokeObjectURL(url)
   }
 }
 
 export const removeCustomImage = () => setPref(IMAGE_KEY, null)
+
+const newImageId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+
+/** Enregistre l'image (data URL JPEG) sur l'appareil. */
+export function storeImage(data: string) {
+  try {
+    localStorage.setItem('genea.' + IMAGE_KEY, data)
+  } catch {
+    throw new Error('Image trop lourde pour être enregistrée sur cet appareil.')
+  }
+}
