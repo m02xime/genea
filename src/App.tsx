@@ -11,6 +11,7 @@ import { PersonPage } from './components/PersonPage'
 import { Sidebar } from './components/Sidebar'
 import { Welcome } from './components/Welcome'
 import { ThemeDialog } from './components/ThemeDialog'
+import { Occupations } from './components/Occupations'
 import { applyAppearance, loadAppearance, sameAppearance, saveAppearance, type Appearance } from './theme'
 import { pullAppearance, pushAppearance } from './cloud/appearance'
 import { frenchError } from './cloud/errors'
@@ -44,6 +45,7 @@ const TABS: [string, string][] = [
   ['descendance', 'Descendance'],
   ['noms', 'Patronymes'],
   ['lieux', 'Lieux'],
+  ['metiers', 'Métiers'],
   ['carte', 'Carte'],
   ['sources', 'Sources'],
 ]
@@ -459,6 +461,7 @@ export function App() {
     case 'descendance': page = personRequired((id) => <Descendants key={id} id={id} />); break
     case 'noms': page = <Surnames name={route.arg} />; break
     case 'lieux': page = <Places place={route.arg} />; break
+    case 'metiers': page = <Occupations name={route.arg} />; break
     case 'carte': page = <MapView key={route.arg ?? ''} focus={route.arg} />; break
     case 'sources': page = <Sources id={route.arg} />; break
     case 'arbres':

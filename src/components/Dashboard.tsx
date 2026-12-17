@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { occupationIndex, occupationKey } from '../gedcom/occupations'
 import { ageAt, splitPlace } from '../gedcom/model'
 import { href } from '../router'
 import { PersonChip, useDb } from './common'
@@ -20,9 +21,10 @@ export function Dashboard({ fileName, encoding, homeId, onReimport }: { fileName
     const topNames = [...db.surnames.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 12)
     const topPlaces = [...db.places.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 12)
 
-    const occ = new Map<string, number>()
-    for (const p of persons) for (const o of p.occupations) occ.set(o, (occ.get(o) ?? 0) + 1)
-    const topOcc = [...occ.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)
+    const topOcc = [...occupationIndex(db).values()]
+      .sort((a, b) => b.persons.length - a.persons.length)
+      .slice(0, 10)
+      .map((o) => [o.label, o.persons.length] as [string, number])
 
     // Ancêtre le plus ancien (naissance la plus reculée)
     const oldest = persons.filter((p) => p.birth?.date?.sort).sort((a, b) => a.birth!.date!.sort - b.birth!.date!.sort)[0]
@@ -143,12 +145,13 @@ export function Dashboard({ fileName, encoding, homeId, onReimport }: { fileName
             <h2>Professions</h2>
             <div className="bars">
               {s.topOcc.map(([o, n]) => (
-                <div className="bar-row" key={o}>
+                <a className="bar-row" key={o} href={href('metiers', occupationKey(o))}>
                   <span className="bar-label">{o}</span>
                   <span className="bar"><span style={{ width: `${(n / maxOcc) * 100}%` }} /></span>
                   <span className="bar-n">{n}</span>
-                </div>
+                </a>
               ))}
+              <a className="linklike small" href={href('metiers')}>Tous les métiers, par secteur et par siècle →</a>
             </div>
           </section>
         )}
