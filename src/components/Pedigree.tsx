@@ -24,6 +24,32 @@ function rememberPath(steps: [string, string][]) {
   }
 }
 
+/**
+ * Sosa 1 de la remontée en cours : en suivant le chemin de descente mémorisé depuis la personne
+ * affichée, on retrouve la personne d'où l'on est parti, et le numéro Sosa de la personne affichée
+ * par rapport à elle (2n = père, 2n+1 = mère).
+ */
+function sosaOrigin(db: Database, id: string): { origin: Person; sosa: number } | undefined {
+  const down = readDown()
+  const chain: string[] = [id]
+  const seen = new Set(chain)
+  for (let cur = down[id]; cur && !seen.has(cur) && db.persons.has(cur); cur = down[cur]) {
+    // Le chemin n'est valable que si l'enfant retenu a bien la personne précédente pour parent
+    const { father, mother } = parentsOf(db, db.persons.get(cur)!)
+    const prev = chain[chain.length - 1]
+    if (father?.id !== prev && mother?.id !== prev) break
+    chain.push(cur)
+    seen.add(cur)
+  }
+  if (chain.length < 2) return undefined
+  let sosa = 1
+  for (let i = chain.length - 1; i > 0; i--) {
+    const mother = parentsOf(db, db.persons.get(chain[i])!).mother
+    sosa = 2 * sosa + (mother?.id === chain[i - 1] ? 1 : 0)
+  }
+  return { origin: db.persons.get(chain[chain.length - 1])!, sosa }
+}
+
 /** « son épouse », « son époux », « son conjoint » */
 const relWord = (p: Person) => (p.sex === 'M' ? 'son époux' : p.sex === 'F' ? 'son épouse' : 'son conjoint')
 
@@ -303,6 +329,10 @@ export function Pedigree({ id }: { id: string }) {
     if (forward) go('arbre', forward.id)
     else if (children.length) setShowChildren(true)
   }
+  const origin = root ? sosaOrigin(db, root.id) : undefined
+  const goOrigin = () => {
+    if (origin) go('arbre', origin.origin.id)
+  }
   const goUp = () => {
     const parent = sosa[2] ?? sosa[3]
     if (subject && parent) {
@@ -322,6 +352,9 @@ export function Pedigree({ id }: { id: string }) {
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
         goForward()
+      } else if (e.key === 'Home' && origin) {
+        e.preventDefault()
+        goOrigin()
       }
     }
     window.addEventListener('keydown', on)
@@ -404,6 +437,11 @@ export function Pedigree({ id }: { id: string }) {
         <h1>
           {spouse ? 'Belle-famille de' : 'Ascendance de'} {root.given} <span className="surname">{root.surname}</span>
         </h1>
+        {origin && (
+          <span className="muted small" title={`Numéro Sosa de ${fullName(root)} dans l’ascendance de ${fullName(origin.origin)}`}>
+            Sosa <span className="sosa">{origin.sosa}</span> de {short(origin.origin)}
+          </span>
+        )}
         <div className="seg">
           <button onClick={goUp} disabled={!sosa[2] && !sosa[3]} title="Centrer l’arbre sur le parent (↑)">
             ↑ Parent
@@ -420,6 +458,13 @@ export function Pedigree({ id }: { id: string }) {
             }
           >
             ↓ Enfant
+          </button>
+          <button
+            onClick={goOrigin}
+            disabled={!origin}
+            title={origin ? `Revenir au Sosa 1 : ${fullName(origin.origin)} (Début)` : 'Vous êtes déjà au Sosa 1'}
+          >
+            ⤓ Sosa 1
           </button>
         </div>
         <div className="seg">
@@ -466,7 +511,7 @@ export function Pedigree({ id }: { id: string }) {
       )}
       <p className="muted small">
         Glisser pour se déplacer · molette pour zoomer ou dézoomer · clic sur une personne : l’arbre se centre sur elle · <b>Fiche</b> : ouvrir sa fiche · <kbd>↑</kbd> <kbd>↓</kbd> monter ou
-        descendre d’une génération
+        descendre d’une génération · <kbd>Début</kbd> revenir au Sosa 1
       </p>
 
       {children.length > 0 && (
