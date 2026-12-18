@@ -241,6 +241,7 @@ a.chip:hover { text-decoration: none; transform: translateY(-1px); box-shadow: v
 .vital-sym { display: inline-block; width: 1.2em; color: var(--muted); }
 .occupations { margin-top: 8px; font-style: italic; color: var(--muted); }
 .person-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn.sosa1 { background: var(--accent-soft); color: var(--accent); cursor: default; }
 .person-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 18px; align-items: start; }
 .card { background: var(--panel); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); min-width: 0; }
 .card h3:first-of-type { margin-top: 0.2rem; }

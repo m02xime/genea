@@ -4,6 +4,7 @@ import { ageAt, fullName, halfSiblingVia, inLawsOf, otherParentsOf, parentsOf, r
 import { serialize, type GNode } from '../gedcom/parse'
 import { yearLabel } from '../gedcom/dates'
 import { careerOf, sameAsAncestor } from '../gedcom/occupations'
+import { setSosaRoot, sosaRoot, sosaRootIsDeclared } from '../gedcom/sosa'
 import { useEditor } from '../editor'
 import { href } from '../router'
 import { Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common'
@@ -194,6 +195,27 @@ export function PersonPage({ id }: { id: string }) {
           <a className="btn" href={href('descendance', p.id)} title="Raccourci : D">
             ⤵ Descendance
           </a>
+          {sosaRoot(db)?.id === p.id ? (
+            <span
+              className="btn sosa1"
+              title={
+                sosaRootIsDeclared(db)
+                  ? 'Sosa 1 de l’arbre : la numérotation Sosa part de cette personne'
+                  : 'Sosa 1 de l’arbre par défaut (première personne du fichier) : la numérotation Sosa part de cette personne'
+              }
+            >
+              ★ Sosa 1
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => editor.apply(`${fullName(p)} défini(e) comme Sosa 1`, (d) => setSosaRoot(d, p.id))}
+              title="Faire partir de cette personne la numérotation Sosa (ascendance, carte). Le choix est enregistré dans l’arbre."
+            >
+              ☆ Définir comme Sosa 1
+            </button>
+          )}
           <button type="button" className="btn" onClick={() => confirmDeletePerson(editor, p)} title="Supprimer cette personne">
             🗑
           </button>

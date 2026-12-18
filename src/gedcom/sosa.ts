@@ -1,11 +1,45 @@
+import { freshHeader, setSub } from './edit'
 import { parentsOf, type Database, type Person } from './model'
+import { child } from './parse'
+
+/** Balise d'en-tête qui désigne le Sosa 1 (« 1 _ROOT @I12@ »), lue aussi chez d'autres logiciels. */
+const ROOT_TAG = '_ROOT'
+
+const headOf = (db: Database) => db.roots.find((r) => r.tag === 'HEAD')
 
 /**
- * Sosa 1 de l'arbre : la première personne du fichier GEDCOM. Les GEDCOM (Filae notamment)
- * n'ont pas de balise pour la désigner, mais placent en tête la personne racine de l'arbre.
+ * Sosa 1 désigné explicitement dans le fichier : `_ROOT` dans l'en-tête (écrit par Généa quand on
+ * choisit le Sosa 1, et par certains logiciels), sinon une personne portant `_SOSA 1`.
+ */
+function declaredRoot(db: Database): Person | undefined {
+  const ptr = child(headOf(db), ROOT_TAG)?.pointer
+  const fromHead = ptr ? db.persons.get(ptr) : undefined
+  if (fromHead) return fromHead
+  for (const p of db.persons.values()) if (child(p.node, '_SOSA')?.value.trim() === '1') return p
+  return undefined
+}
+
+/**
+ * Sosa 1 de l'arbre : celui que le fichier désigne, sinon la première personne du fichier
+ * (Filae, qui n'a pas de balise pour cela, place en tête la personne racine de l'arbre).
  */
 export function sosaRoot(db: Database): Person | undefined {
-  return db.persons.values().next().value
+  return declaredRoot(db) ?? db.persons.values().next().value
+}
+
+/** Le Sosa 1 a-t-il été choisi (balise du fichier), ou est-ce la première personne par défaut ? */
+export function sosaRootIsDeclared(db: Database): boolean {
+  return !!declaredRoot(db)
+}
+
+/** Désigne `personId` comme Sosa 1, dans l'en-tête du fichier : le choix suit l'export et la synchro. */
+export function setSosaRoot(db: Database, personId: string) {
+  let head = headOf(db)
+  if (!head) {
+    head = freshHeader()
+    db.roots.unshift(head)
+  }
+  setSub(head, ROOT_TAG, personId)
 }
 
 /**

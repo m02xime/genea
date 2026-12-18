@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { isZip, NO_PERSON, readArchive } from '../archive'
 import { decodeGedcom } from '../gedcom/decode'
 import { compareTrees, type Modified } from '../gedcom/compare'
+import { setSosaRoot, sosaRoot, sosaRootIsDeclared } from '../gedcom/sosa'
 import { fullName, lifespan, parseGedcom, type Database, type Person } from '../gedcom/model'
 import { useEditor } from '../editor'
 import { storeMedia } from '../media'
@@ -129,7 +130,11 @@ export function ReimportDialog({ initialFile, onAddAsNew, onClose }: Props) {
     // Médias de l'archive : ajoutés (et envoyés en ligne si l'arbre est synchronisé) ; les médias existants sont conservés
     for (const m of parsed.media) await storeMedia(m.path, m.blob)
     const done = editor.apply(`Arbre mis à jour depuis ${parsed.fileName}`, (d) => {
+      // Le Sosa 1 choisi est gardé si le nouveau fichier n'en désigne pas et si la personne y est encore
+      const chosen = sosaRootIsDeclared(d) ? sosaRoot(d)?.id : undefined
+      const keep = chosen && !sosaRootIsDeclared(parsed.db) && parsed.db.persons.has(chosen)
       d.roots.splice(0, d.roots.length, ...parsed.db.roots)
+      if (keep) setSosaRoot(d, chosen)
       return true
     })
     if (done) {

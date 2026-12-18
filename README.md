@@ -32,7 +32,8 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 - Fiche individuelle : parents, fratrie, unions et enfants, chronologie avec âges et événements des proches, notes, sources, médias, données GEDCOM brutes.
 - Ascendance (3 à 6 générations, numéros Sosa, recentrage au clic, fratrie dans la colonne de la personne centrale,
   « ↑ Parent » / « ↓ Une génération en avant » qui redescend par le chemin emprunté, touches `↑` `↓` ;
-  le Sosa 1 est la première personne du fichier GEDCOM : « ⤓ Sosa 1 » ou `Début` pour y revenir, et numéro Sosa
+  le Sosa 1 se choisit sur la fiche (« Définir comme Sosa 1 », enregistré dans l'en-tête sous `_ROOT`) ;
+  à défaut, balise `_ROOT` ou `_SOSA 1` du fichier, sinon première personne du fichier : « ⤓ Sosa 1 » ou `Début` pour y revenir, et numéro Sosa
   de la personne centrale par rapport à elle) et descendance dépliable.
 - Index des patronymes, des lieux et des sources (fiche de source avec auteur, dépôt d'archives, cote et documents joints) ; tableau de bord statistique.
 - Carte du monde des lieux (Leaflet), filtrable par naissances / mariages / décès, et par lignée : tout l'arbre,
