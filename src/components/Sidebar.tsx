@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { lifespan } from '../gedcom/model'
+import { FavoriteStar, useFavorites } from '../favorites'
+import { fullName, lifespan } from '../gedcom/model'
 import { go, href } from '../router'
 import { searchPersons } from '../search'
 import { SexDot, useDb } from './common'
@@ -15,7 +16,13 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
   const [height, setHeight] = useState(600)
   const box = useRef<HTMLDivElement>(null)
 
-  const results = useMemo(() => searchPersons(db.personList, q), [db, q])
+  const fav = useFavorites()
+  // Favoris en tête (dans l'ordre de la recherche), puis le reste de la liste
+  const { results, favCount } = useMemo(() => {
+    const found = searchPersons(db.personList, q)
+    const favs = found.filter((p) => fav.has(p.id))
+    return { results: favs.length ? [...favs, ...found.filter((p) => !fav.has(p.id))] : found, favCount: favs.length }
+  }, [db, q, fav])
   const target = view === 'arbre' || view === 'descendance' ? view : 'fiche'
 
   useEffect(() => setCursor(0), [q])
@@ -69,6 +76,7 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
         />
         <div className="sidebar-count">
           {results.length.toLocaleString('fr-FR')} personne{results.length > 1 ? 's' : ''}
+          {favCount > 0 && ` · ${favCount} favori${favCount > 1 ? 's' : ''} en tête`}
         </div>
       </div>
       <div className="sidebar-list" ref={box} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
@@ -79,7 +87,7 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
               <a
                 key={p.id}
                 href={href(target, p.id)}
-                className={`row ${p.id === currentId ? 'active' : ''} ${i === cursor && q ? 'cursor' : ''}`}
+                className={`row ${p.id === currentId ? 'active' : ''} ${i === cursor && q ? 'cursor' : ''} ${i < favCount ? 'fav' : ''} ${i === favCount - 1 ? 'fav-last' : ''}`}
                 style={{ top: i * ROW, height: ROW }}
               >
                 <SexDot sex={p.sex} />
@@ -89,6 +97,7 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
                   </span>
                   <span className="row-life">{lifespan(p)}</span>
                 </span>
+                <FavoriteStar personId={p.id} name={fullName(p)} />
               </a>
             )
           })}

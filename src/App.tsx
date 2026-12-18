@@ -33,6 +33,7 @@ import {
 import { useAuth } from './cloud/auth'
 import { AccountMenu, ConflictDialog, LoginDialog, PublishDialog, ShareDialog } from './cloud/CloudUI'
 import { cloudEnabled } from './cloud/supabase'
+import { FavoritesProvider } from './favorites'
 import { hashText, ownerOf, readBinding, useCloudSync, writeBinding } from './cloud/sync'
 import { getTree as getCloudTree, renameTree as renameCloudTree } from './cloud/trees'
 
@@ -490,6 +491,7 @@ export function App() {
   return (
     <DbContext.Provider value={db}>
       <EditorContext.Provider value={editor}>
+      <FavoritesProvider treeId={tree?.id ?? null}>
       <div className="app">
         <header className="topbar">
           <a className="brand" href={href('accueil')}>
@@ -696,6 +698,7 @@ export function App() {
           </div>
         )}
       </div>
+      </FavoritesProvider>
       </EditorContext.Provider>
     </DbContext.Provider>
   )

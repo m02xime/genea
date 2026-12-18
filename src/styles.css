@@ -190,6 +190,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .row-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-name b { font-variant: small-caps; }
 .row-life { font-size: 0.78rem; color: var(--muted); }
+.row-text { flex: 1; }
+.row.fav-last { border-bottom: 1px solid var(--line); }
+/* Étoile des favoris : discrète tant qu'on ne survole pas la ligne, toujours visible si la personne est favorite */
+.fav-star { background: none; border: 0; padding: 2px 4px; cursor: pointer; color: var(--muted); font-size: 1rem; line-height: 1; border-radius: 4px; }
+.fav-star:hover { color: var(--accent); background: var(--accent-soft); }
+.fav-star.on { color: #d4a017; }
+.row .fav-star:not(.on) { opacity: 0; }
+.row:hover .fav-star, .row .fav-star:focus-visible { opacity: 1; }
+.fav-star.big { font-size: 1.3rem; vertical-align: middle; margin-left: 4px; }
+@media (hover: none) { .row .fav-star:not(.on) { opacity: 0.5; } }
 
 .sex-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; vertical-align: middle; }
 .sex-M { background: var(--male); }

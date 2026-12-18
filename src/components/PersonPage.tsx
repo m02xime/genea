@@ -6,6 +6,7 @@ import { yearLabel } from '../gedcom/dates'
 import { careerOf, sameAsAncestor } from '../gedcom/occupations'
 import { setSosaRoot, sosaRoot, sosaRootIsDeclared } from '../gedcom/sosa'
 import { useEditor } from '../editor'
+import { FavoriteStar } from '../favorites'
 import { href } from '../router'
 import { Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common'
 import { Citations } from './Citations'
@@ -148,6 +149,7 @@ export function PersonPage({ id }: { id: string }) {
             {p.title && <span className="person-title">{p.title} </span>}
             {p.given} <span className="surname">{p.surname}</span>
             <EditIcon onClick={() => setDialog({ type: 'identity' })} title="Modifier l’identité (E)" />
+            <FavoriteStar personId={p.id} name={fullName(p)} className="big" />
           </h1>
           {p.nickname && <div className="muted">dit « {p.nickname} »</div>}
           <div className="person-vitals">
