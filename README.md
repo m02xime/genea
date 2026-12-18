@@ -31,7 +31,8 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 - Dates en français : qualificatifs (vers, avant, entre…), calendrier julien, calendrier républicain avec conversion grégorienne.
 - Fiche individuelle : parents, fratrie, unions et enfants, chronologie avec âges et événements des proches, notes, sources, médias, données GEDCOM brutes.
 - Favoris : étoile sur la fiche ou dans la liste des personnes ; les favoris sont épinglés en tête de la liste (y compris quand on filtre).
-  Mémorisés dans ce navigateur, pour chaque arbre ; ils ne sont pas écrits dans le fichier GEDCOM.
+  Mémorisés pour chaque arbre dans ce navigateur et, si l'arbre est synchronisé, dans le compte (les mêmes sur tous
+  les appareils, et personnels même pour un arbre partagé) ; ils ne sont pas écrits dans le fichier GEDCOM.
 - Ascendance (3 à 6 générations, numéros Sosa, recentrage au clic, fratrie dans la colonne de la personne centrale,
   « ↑ Parent » / « ↓ Une génération en avant » qui redescend par le chemin emprunté, touches `↑` `↓` ;
   le Sosa 1 se choisit sur la fiche (« Définir comme Sosa 1 », enregistré dans l'en-tête sous `_ROOT`) ;
