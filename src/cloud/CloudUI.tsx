@@ -1,6 +1,7 @@
 import { GUEST_ROLES, type GuestRole } from './access'
 import { refreshCopy } from './copy'
 import { frenchError } from './errors'
+import { PublicLink } from './LinkUI'
 import { useEffect, useState } from 'react'
 import { askConfirm } from '../components/dialogs'
 import { Field, Modal } from '../components/forms'
@@ -458,6 +459,7 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
             Le droit peut être changé à tout moment. Vous seul invitez, retirez un accès ou supprimez l’arbre. Sans l’export, les boutons sont masqués, mais ce qui s’affiche à l’écran peut toujours être
             copié.
           </p>
+          {!oldBase && <PublicLink treeId={treeId} name={name} />}
         </>
       ) : (
         <p className="small">

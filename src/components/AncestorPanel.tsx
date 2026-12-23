@@ -1,6 +1,6 @@
 // Pièces communes à l'arbre et à la roue d'ascendance.
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { fullName, lifespan, type Person } from '../gedcom/model'
 import { sosaRoot } from '../gedcom/sosa'
 import { href } from '../router'
@@ -41,6 +41,19 @@ export function GenSelect({ value, most, onChange }: { value: number; most: numb
       {Array.from({ length: most - 1 }, (_, i) => i + 2).map((g) => <option key={g} value={g}>{g === most ? 'Toutes les générations' : `${g} générations`}</option>)}
     </select>
   )
+}
+
+/** Téléphone : les réglages du dessin attendent derrière un bouton, l'arbre prend la place. */
+export function useSettings() {
+  const [open, setOpen] = useState(false)
+  return {
+    settings: open ? 'show-settings' : '',
+    settingsButton: (
+      <button type="button" className={`btn phone-only settings-btn ${open ? 'on' : ''}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+        Réglages
+      </button>
+    ),
+  }
 }
 
 interface PanelProps {

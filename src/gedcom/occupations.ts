@@ -24,7 +24,7 @@ export const SECTORS: Sector[] = [
     id: 'artisanat',
     name: 'Artisanat et métiers de bouche',
     icon: '🔨',
-    words: ['marechal ferrant', 'marechal-ferrant', 'forgeron', 'serrurier', 'menuisier', 'ebeniste', 'charron', 'tonnelier', 'sabotier', 'cordonnier', 'bourrelier', 'sellier', 'tisserand', 'tisseur', 'tailleur d habits', 'tailleur', 'couturier', 'couturiere', 'modiste', 'lingere', 'brodeuse', 'dentelliere', 'fileuse', 'chapelier', 'horloger', 'orfevre', 'bijoutier', 'vannier', 'potier', 'tourneur sur bois', 'boulanger', 'boucher', 'charcutier', 'patissier', 'meunier', 'brasseur', 'distillat', 'confiseur', 'imprimeur', 'typographe', 'relieur', 'tanneur', 'corroyeur', 'cloutier', 'coutelier', 'armurier', 'artisan', 'repasseuse', 'perruquier', 'coiffeur', 'coiffeuse', 'photographe', 'boisselier'],
+    words: ['marechal ferrant', 'marechal-ferrant', 'forgeron', 'serrurier', 'menuisier', 'ebeniste', 'charron', 'tonnelier', 'sabotier', 'cordonnier', 'bourrelier', 'sellier', 'tisserand', 'tisseur', 'tailleur d habits', 'tailleur', 'couturier', 'couturiere', 'modiste', 'lingere', 'brodeuse', 'dentelliere', 'fileuse', 'chapelier', 'horloger', 'orfevre', 'bijoutier', 'vannier', 'potier', 'tourneur sur bois', 'boulanger', 'boucher', 'charcutier', 'patissier', 'meunier', 'brasseur', 'distillat', 'confiseur', 'imprimeur', 'typographe', 'relieur', 'tanneur', 'corroyeur', 'cloutier', 'coutelier', 'armurier', 'artisan', 'repasseuse', 'perruquier', 'coiffeur', 'coiffeuse', 'photographe', 'boisselier', 'gantier', 'gantiere', 'passementier', 'passementiere', 'rubanier', 'rubaniere', 'megissier', 'chamoiseur', 'bonnetier', 'bonnetiere', 'plumassier', 'plumassiere', 'cordier', 'cirier', 'luthier', 'sculpteur', 'graveur', 'doreur', 'peignier', 'pelletier', 'fourreur', 'giletiere', 'culottiere', 'corsetiere', 'blanchisseuse', 'savetier', 'taillandier', 'ferblantier', 'etameur', 'remouleur', 'canut', 'soyeux', 'ourdisseuse', 'devideuse', 'moulinier'],
   },
   {
     id: 'batiment',
@@ -148,9 +148,9 @@ export function occupationIndex(db: Database): Map<string, Occupation> {
   const out = new Map<string, Occupation>()
   for (const [key, { spellings, records }] of byKey) {
     const label = [...spellings.entries()].sort((a, b) => b[1] - a[1])[0][0]
-    records.sort((a, b) => (a.event.date?.sort || a.person.birth?.date?.sort || 9e9) - (b.event.date?.sort || b.person.birth?.date?.sort || 9e9))
+    records.sort((a, b) => (a.event.date?.sort || 9e9) - (b.event.date?.sort || 9e9) || (a.person.birthYear ?? 9999) - (b.person.birthYear ?? 9999))
     const persons = [...new Map(records.map((r) => [r.person.id, r.person])).values()]
-    const years = records.map((r) => r.year ?? r.person.birthYear).filter((y): y is number => y !== undefined)
+    const years = records.map((r) => r.year).filter((y): y is number => y !== undefined)
     out.set(key, {
       key,
       label,

@@ -20,6 +20,7 @@ import { Palette, type Command } from './components/Palette'
 import { Pedigree } from './components/Pedigree'
 import { PersonPage } from './components/PersonPage'
 import { ActDialog } from './components/ActDialog'
+import { CensusDialog } from './components/CensusDialog'
 import { Research, researchTab } from './components/Research'
 import { Sidebar } from './components/Sidebar'
 import { Stats } from './components/Stats'
@@ -53,7 +54,8 @@ import { AccountMenu, ConflictDialog, LoginDialog, PublishDialog, ShareDialog } 
 import { cloudEnabled } from './cloud/supabase'
 import { FavoritesProvider } from './favorites'
 import { ANSWER, ProposeDialog, proposeLabel, ReviewDialog } from './cloud/ProposalUI'
-import { bindingOf, hasUnsentDraft, ownerOf, readBinding, useCloudSync, writeBinding } from './cloud/sync'
+import { openLink } from './cloud/link'
+import { bindingOf, hasUnsentDraft, linkBinding, ownerOf, readBinding, useCloudSync, writeBinding } from './cloud/sync'
 import { getTree as getCloudTree, renameTree as renameCloudTree } from './cloud/trees'
 
 const Book = lazy(() => import('./components/Book').then((m) => ({ default: m.Book })))
@@ -101,6 +103,7 @@ export function App() {
   const [themeOpen, setThemeOpen] = useState(false)
   const [lastPerson, setLastPerson] = useState<string>()
   const [adding, setAdding] = useState(false)
+  const [census, setCensus] = useState(false)
   const [entering, setEntering] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [exportChoice, setExportChoice] = useState<number | null>(null)
@@ -208,12 +211,57 @@ export function App() {
     return () => window.removeEventListener('storage', on)
   }, [activate]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Ouvre l'arbre d'un lien public (`#/lien/…`) : il est gardé sur l'appareil, en lecture seule. */
+  const openLinkTree = async (token: string) => {
+    if (opening.current === token) return
+    opening.current = token
+    setLoading(true)
+    try {
+      const known = (await listLocalTrees()).find((t) => readBinding(t.id)?.link === token)
+      const t = await openLink(token).catch(async (e) => {
+        // Sans réseau, la copie déjà reçue s'ouvre quand même
+        const rec = known && (await getLocalTree(known.id))
+        if (!rec) throw e
+        await activate(rec, ['accueil'])
+        return undefined
+      })
+      if (t === undefined) return
+      if (t === null) {
+        if (known) await removeRef.current?.(known.id)
+        throw new Error('Ce lien n’ouvre aucun arbre : l’adresse est incomplète, ou la personne qui l’a créé l’a supprimé.')
+      }
+      const rec: StoredTree = { id: known?.id ?? newTreeId(), name: t.name, text: t.gedcom, encoding: 'UTF-8', savedAt: Date.now(), persons: t.person_count }
+      await putLocalTree(rec)
+      writeBinding(rec.id, linkBinding(token, t))
+      await activate(rec, ['accueil'])
+    } catch (e) {
+      const text = frenchError(e)
+      setError(text)
+      if (treeRef.current) {
+        editor.toast(text, { error: true })
+        go('accueil')
+      } else window.location.hash = ''
+    } finally {
+      opening.current = undefined
+      setLoading(false)
+    }
+  }
+  const opening = useRef<string>()
+  const link = route.view === 'lien' ? route.arg ?? '' : undefined
+  const linkRef = useRef(link)
+  // Lien collé alors que l'application est déjà ouverte
+  useEffect(() => {
+    if (link !== undefined && linkRef.current !== link) openLinkTree(link)
+    linkRef.current = undefined
+  }, [link]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Au démarrage : reprise de l'ancienne version (un seul arbre), puis réouverture du dernier arbre
   useEffect(() => {
     ;(async () => {
       await migrateLegacy()
       const list = await listLocalTrees()
       setLibrary(list)
+      if (linkRef.current) return void (await openLinkTree(linkRef.current))
       const id = getPref('tree')
       const rec = (id && (await getLocalTree(id))) || (list[0] && (await getLocalTree(list[0].id)))
       if (rec) await activate(rec)
@@ -280,7 +328,7 @@ export function App() {
 
   // Arbre du compte : ouvert depuis sa copie locale si elle existe, sinon téléchargé dans la bibliothèque
   const openCloudTree = async (cloudId: string) => {
-    const local = (await listLocalTrees()).find((t) => readBinding(t.id)?.treeId === cloudId)
+    const local = (await listLocalTrees()).find((t) => readBinding(t.id)?.treeId === cloudId && !readBinding(t.id)?.link)
     if (local) return openLocalTree(local.id)
     const t = await getCloudTree(cloudId)
     const rec: StoredTree = { id: newTreeId(), name: t.name, text: t.gedcom, encoding: 'UTF-8', savedAt: Date.now(), persons: t.person_count }
@@ -342,7 +390,7 @@ export function App() {
     cloudDeleted: (cloudId) => {
       for (const t of library) {
         const b = readBinding(t.id)
-        if (b?.treeId !== cloudId) continue
+        if (b?.treeId !== cloudId || b.link) continue
         // Seul qui pouvait modifier garde sa copie après le départ
         if (!canWrite(b)) removeLocal(t.id)
         else if (t.id === treeRef.current?.id) sync.unbind()
@@ -356,7 +404,7 @@ export function App() {
     const saving = sync.status === 'pending' || sync.status === 'saving'
     // Sur un ordinateur partagé, les arbres du compte ne doivent pas rester dans le navigateur ;
     // les arbres jamais sauvegardés en ligne restent, eux, sur l'appareil
-    const bound = library.filter((t) => readBinding(t.id))
+    const bound = library.filter((t) => readBinding(t.id) && !readBinding(t.id)!.link)
     await flush()
     const unsent: string[] = []
     for (const t of bound) {
@@ -603,6 +651,7 @@ export function App() {
     case 'recherche': page = <Research key={tree?.id} treeId={tree?.id} tab={researchTab(route.arg)} about={route.arg?.split(':')[1]} />; break
     // « pistes » : ancienne adresse des prochains actes
     case 'verifier': page = route.arg === 'pistes' ? <Research key={tree?.id} treeId={tree?.id} tab="front" /> : <Checks key={tree?.id} treeId={tree?.id} />; break
+    case 'lien': page = <div className="loading center">Chargement…</div>; break
     case 'arbres':
       page = (
         <div className="index-page">
@@ -626,7 +675,7 @@ export function App() {
     default: page = <Dashboard fileName={meta.name} encoding={meta.encoding} homeId={known} treeId={tree?.id} onReimport={() => setReimport({})} />
   }
 
-  const openShare = () => (sync.binding ? setSharing(true) : setPublishing(true))
+  const openShare = () => (sync.binding?.link ? editor.toast('Cet arbre appartient à une autre personne : demandez-lui de le partager avec votre compte.') : sync.binding ? setSharing(true) : setPublishing(true))
   // laisse le menu ou la palette se refermer avant l'aperçu
   const print = () => setTimeout(() => window.print(), 80)
   const viewed = currentId ?? known
@@ -640,11 +689,14 @@ export function App() {
   const allCommands: (Command & { edits?: boolean; direct?: boolean; exports?: boolean })[] = [
     { label: 'Nouvelle personne', words: 'ajouter créer', icon: 'plus', edits: true, run: () => setAdding(true) },
     { label: 'Saisir un acte', words: 'naissance mariage décès baptême témoins parrain image', icon: 'edit', edits: true, run: () => setEntering(true) },
+    { label: 'Saisir un recensement', words: 'foyer ménage dénombrement famille', icon: 'edit', edits: true, run: () => setCensus(true) },
     { label: 'Lien de parenté', words: 'cousin relation', icon: 'link', run: () => go('parente', kinshipArg(undefined, viewed)) },
     { label: 'Vérifier l’arbre', words: 'verifier incohérences erreurs doublons', icon: 'check', run: () => go('verifier') },
     { label: 'Prochains actes à trouver', words: 'pistes recherche archives ancêtres parents', icon: 'search', run: () => go('recherche') },
     { label: 'Actes manquants', words: 'archives naissance mariage décès sources', icon: 'search', run: () => go('recherche', 'actes') },
     { label: 'Sites d’archives en ligne', words: 'départementales actes à chercher commune', icon: 'search', run: () => go('recherche', 'sites') },
+    { label: 'Recensements à trouver', words: 'foyer années manquants dénombrement', icon: 'search', run: () => go('recherche', 'recensements') },
+    { label: 'Questions à la famille', words: 'demander imprimer envoyer proches e-mail', icon: 'help', run: () => go('recherche', viewed ? `questions:${viewed}` : 'questions') },
     { label: 'Énigmes', words: 'hypothèses indices question', icon: 'help', run: () => go('recherche', 'enigmes') },
     { label: 'Lacunes', words: 'informations manquantes compléter tableau csv', icon: 'list', run: () => go('recherche', 'lacunes') },
     { label: 'Journal de recherche', words: 'registres lus archives', icon: 'edit', run: () => go('recherche', 'journal') },
@@ -725,7 +777,12 @@ export function App() {
             </span>
           )}
           <div className="edit-tools">
-            {role && role !== 'owner' && role !== 'editor' && !toPropose && (
+            {sync.binding?.link && (
+              <span className="tree-badge role-badge" title="Arbre ouvert par un lien public : lecture seule, sans les personnes vivantes">
+                Lecture seule
+              </span>
+            )}
+            {role && role !== 'owner' && role !== 'editor' && !toPropose && !sync.binding?.link && (
               <button className="tree-badge role-badge" onClick={openShare} title={`${GUEST_ROLES[role].help} Partagé par ${sync.binding?.ownerEmail ?? 'un autre compte'}.`}>
                 {GUEST_ROLES[role].label}
               </button>
@@ -896,6 +953,7 @@ export function App() {
         {newTreeOpen && <NewTreeDialog onCreate={newTree} onClose={() => setNewTreeOpen(false)} />}
         {historyOpen && <HistoryDialog treeId={tree?.id} onClose={() => setHistoryOpen(false)} />}
         {entering && <ActDialog start={{ personId: currentId }} onClose={() => setEntering(false)} onSaved={(id) => go('fiche', id)} />}
+        {census && <CensusDialog start={{ members: [] }} onClose={() => setCensus(false)} onSaved={(id) => go('fiche', id)} />}
         {adding && <AddPersonDialog relation="none" onClose={() => setAdding(false)} />}
         {exportChoice !== null && (
           <Modal title="Exporter l’arbre" onClose={() => setExportChoice(null)}>

@@ -38,6 +38,8 @@ interface Entry {
   cloud?: TreeSummary
   /** droit sur l'arbre du compte */
   role?: Role
+  /** ouvert par un lien public */
+  link?: boolean
 }
 
 const when = (t: number) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(t))
@@ -142,7 +144,8 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
     const matched = new Set<string>()
     for (const t of local) {
       const binding = readBinding(t.id)
-      const cloudId = binding?.treeId
+      // Ouvert par un lien public : c'est l'arbre d'un autre, pas celui du compte
+      const cloudId = binding?.link ? undefined : binding?.treeId
       const c = cloudId ? cloud?.find((x) => x.id === cloudId) : undefined
       if (c) matched.add(c.id)
       out.push({
@@ -155,6 +158,7 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
         cloudId: c?.id ?? (cloud === null ? cloudId : undefined),
         cloud: c,
         role: c?.role ?? binding?.role,
+        link: !!binding?.link,
       })
     }
     for (const c of cloud ?? []) {
@@ -187,7 +191,9 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
 
   const removeLocal = (e: Entry) =>
     run(e.key, async () => {
-      const warn = e.cloudId
+      const warn = e.link
+        ? 'Vous pourrez le rouvrir avec son lien.'
+        : e.cloudId
         ? 'Il restera dans votre compte en ligne.'
         : 'Il n’est pas sauvegardé en ligne : ses données et médias seront définitivement perdus (exportez-le d’abord si besoin).'
       if (!(await askConfirm(`Retirer « ${e.name} » de cet appareil ?`, { text: warn, confirm: 'Retirer', danger: true }))) return
@@ -238,7 +244,8 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
                       👥 partagé par {e.cloud!.owner_email ?? 'un autre compte'}
                     </span>
                   )}
-                  {e.role && e.role !== 'owner' && (
+                  {e.link && <span className="tree-badge" title="Arbre d’une autre personne, en lecture seule">🔗 lien public</span>}
+                  {e.role && e.role !== 'owner' && !e.link && (
                     <span className="tree-badge" title={GUEST_ROLES[e.role].help}>
                       {GUEST_ROLES[e.role].label}
                     </span>

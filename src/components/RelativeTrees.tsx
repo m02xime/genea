@@ -7,7 +7,7 @@ import { descendantLabel, descentDepth, layoutDescent, layoutFamily, type Drawin
 import { de, fullName, lifespan, parentsOf, splitPlace, type Person } from '../gedcom/model'
 import { go } from '../router'
 import { getPref, setPref } from '../storage'
-import { AncestorPanel, BranchLegend, Disc, GenSelect } from './AncestorPanel'
+import { AncestorPanel, BranchLegend, Disc, GenSelect, useSettings } from './AncestorPanel'
 import { Empty, useDb } from './common'
 import { AddPersonDialog, type Relation } from './EditDialogs'
 import { TreeCanvas } from './TreeCanvas'
@@ -179,6 +179,7 @@ export function FamilyView({ id }: { id: string }) {
   const [up, setUp] = useCount('famUp', 2)
   const [down, setDown] = useCount('famDown', 2)
   const [siblings, setSiblings] = useState(() => getPref('famSiblings') !== '0')
+  const { settings, settingsButton } = useSettings()
   const layout = useMemo(() => root && layoutFamily(db, root, { up, down, siblings }), [db, root, up, down, siblings])
   if (!root || !layout) return <Empty>Personne introuvable.</Empty>
   const toggleSiblings = () => {
@@ -192,14 +193,15 @@ export function FamilyView({ id }: { id: string }) {
     else go('famille', c.p.id)
   }
   return (
-    <div className="pedigree-page wide">
+    <div className={`pedigree-page wide ${settings}`}>
       <div className="toolbar">
         <h1>
           Famille {de(root.given)} <span className="surname">{root.surname}</span>
         </h1>
+        {settingsButton}
         <LevelSelect label="Ancêtres affichés" words={UP} value={up} onChange={setUp} />
         <LevelSelect label="Descendants affichés" words={DOWN} value={down} onChange={setDown} />
-        <div className="seg">
+        <div className="seg ped-moves">
           <button className={siblings ? 'on' : ''} aria-pressed={siblings} onClick={toggleSiblings}>
             Frères et sœurs
           </button>
@@ -228,17 +230,19 @@ export function DescentPlan({ id, modes }: { id: string; modes: ReactNode }) {
   const [wanted, setWanted] = useCount('descGens', 4)
   const most = useMemo(() => (root ? Math.max(2, descentDepth(db, root)) : 2), [db, root])
   const gens = Math.max(2, Math.min(wanted, most))
+  const { settings, settingsButton } = useSettings()
   const layout = useMemo(() => root && layoutDescent(db, root, gens), [db, root, gens])
   if (!root || !layout) return <Empty>Personne introuvable.</Empty>
   const n = new Set(layout.cells.filter((c) => c.kind === 'person' && c.gen > 0).map((c) => c.p.id)).size
   const s = n > 1 ? 's' : ''
   return (
-    <div className="pedigree-page wide">
+    <div className={`pedigree-page wide ${settings}`}>
       <div className="toolbar">
         <h1>
           Descendance {de(root.given)} <span className="surname">{root.surname}</span>
         </h1>
         {modes}
+        {settingsButton}
         <GenSelect value={gens} most={most} onChange={setWanted} />
         <button className="btn export-only not-phone" onClick={() => window.print()}>
           Imprimer

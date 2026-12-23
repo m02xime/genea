@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useEditor } from '../editor'
 import type { RecordKind } from '../gedcom/act'
 import { ACT_KINDS, readJournal, RESULTS, type Reading } from '../gedcom/journal'
@@ -9,10 +9,12 @@ import { lineageMembers, sosaNumbers, sosaRoot } from '../gedcom/sosa'
 import { go, href } from '../router'
 import { getPref, setPref } from '../storage'
 import { ActDialog, type ActStart } from './ActDialog'
+import { Censuses } from './Censuses'
 import { Empty, Place, SexDot, useDb } from './common'
 import { Enigmas } from './Enigmas'
 import { emptyReading, JournalDialog } from './JournalDialog'
 import { LineageSeg, useLineage } from './Lineage'
+import { Questions } from './Questions'
 import { actsOf, Sites } from './Sites'
 
 const PAGE = 50
@@ -20,6 +22,8 @@ const TABS = [
   ['front', 'Prochains actes'],
   ['actes', 'Actes manquants'],
   ['sites', 'Sites en ligne'],
+  ['recensements', 'Recensements'],
+  ['questions', 'Questions à la famille'],
   ['lacunes', 'Lacunes'],
   ['enigmes', 'Énigmes'],
   ['journal', 'Journal'],
@@ -564,6 +568,12 @@ export function Research({ treeId, tab, about }: { treeId?: string; tab: Researc
   const [text, setText] = useState('')
   const q = useDeferredValue(text)
   const journal = useMemo(() => readJournal(db), [db])
+  const tabs = useRef<HTMLDivElement>(null)
+  // Sur téléphone les onglets défilent : celui de la page reste visible
+  useEffect(() => {
+    const seg = tabs.current, on = seg?.querySelector<HTMLElement>('.on')
+    if (seg && on) seg.scrollLeft = on.offsetLeft - seg.offsetLeft - (seg.clientWidth - on.offsetWidth) / 2
+  }, [tab])
   const toggle = (keys: string[], on: boolean) => {
     const next = new Set(ignored)
     for (const k of keys) {
@@ -575,13 +585,13 @@ export function Research({ treeId, tab, about }: { treeId?: string; tab: Researc
   }
   const enter = (a: Act) => setEntering({ kind: a.kind as RecordKind, personId: a.about[0].id, familyId: a.family?.id, place: a.placeWhy ? '' : a.place })
   const common: Common = { ignored, journal, toggle, onRead: setReading, onEnter: enter, q }
-  const Tab = { front: Front, actes: Missing, lacunes: Gaps, journal: Journal, sites: undefined, enigmes: undefined }[tab]
+  const Tab = { front: Front, actes: Missing, lacunes: Gaps, journal: Journal, recensements: Censuses, sites: undefined, enigmes: undefined, questions: undefined }[tab]
   return (
     <div className="index-page checks research">
       <div className="toolbar">
         <h1>Recherche en archives</h1>
         <input type="search" aria-label="Filtrer par nom ou commune" placeholder="Nom ou commune…" value={text} onChange={(e) => setText(e.target.value)} />
-        <div className="seg">
+        <div className="seg" ref={tabs}>
           {TABS.map(([t, label]) => (
             <button key={t} className={t === tab ? 'on' : ''} aria-pressed={t === tab} onClick={() => go('recherche', t)}>
               {label}
@@ -592,6 +602,7 @@ export function Research({ treeId, tab, about }: { treeId?: string; tab: Researc
       </div>
       {Tab && <Tab {...common} />}
       {tab === 'sites' && <Sites {...common} treeId={treeId} />}
+      {tab === 'questions' && <Questions key={about} {...common} about={about} />}
       {tab === 'enigmes' && <Enigmas key={about} {...common} about={about} />}
       {entering && <ActDialog start={entering} onClose={() => setEntering(null)} />}
       {reading && <JournalDialog value={reading} onClose={() => setReading(null)} />}

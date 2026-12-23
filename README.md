@@ -13,7 +13,7 @@ npm run dev        # http://localhost:5173
 npm run build      # génère dist/, servable depuis n'importe quel sous-dossier (chemins relatifs)
 ```
 
-Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essayer avec un exemple »).
+Un arbre d'exemple fictif, avec ses photos dessinées pour lui, est fourni dans `public/exemple.ged` et `public/exemple/` (bouton « Essayer avec un exemple »).
 
 ## Fonctionnalités
 
@@ -48,6 +48,11 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
   Les dates imprécises ou inconnues sont encadrées d'après la famille et dessinées en pâle.
 - **Album** : toutes les photos et tous les actes de l'arbre, filtrés par type, époque ou personne.
 - **Livre de famille** : couverture, préface, arbre, notices des ancêtres, photos et index, à imprimer ou à enregistrer en PDF depuis le navigateur.
+- **Qui est sur la photo ?** : dans la visionneuse, on entoure un visage et on dit qui c'est ; la photo rejoint la fiche de chaque personne
+  (`OBJE` avec recadrage `CROP`, ou `_CROP` en 5.5.1, et `_FACE`).
+- **Récit de vie** : premier jet rédigé d'après les dates, les métiers et les événements, à relire ; gardé en note de la fiche
+  (première ligne « Récit de vie ») et repris dans le Livre de famille.
+- **Fiche d'un patronyme** : carte, siècles, porteur le plus ancien, prénoms, métiers, et orthographes voisines présentes dans l'arbre.
 - **Hors connexion** : après une première visite, l'application s'ouvre sans réseau (`sw.js`, écrit à la compilation par `vite.config.ts`).
 - **Statistiques** par thème (âges, familles, noms, lieux, calendrier, recherche), filtrées par lignée, sexe et siècle, avec comparaison
   de deux sélections. L'effectif est toujours affiché, et un clic sur une barre montre les personnes comptées.
@@ -57,6 +62,8 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
   Deux fiches en double se **fusionnent** en choisissant la bonne valeur champ par champ (aussi depuis la fiche).
 - **Saisir un acte** en une fois : naissance, mariage ou décès, parents cités (vivants ou décédés ce jour-là), témoins, parrain et marraine,
   source et image de l'acte affichée à côté du formulaire. Si l'acte contredit l'arbre, on choisit ; l'autre version est gardée en note.
+- **Recensements** : saisie d'un foyer entier (membres, âges, métiers, adresse) en une fois, et années où chaque foyer reste à trouver.
+- **Questions à la famille** : ce qui manque sur les proches d'une personne, à imprimer avec des lignes de réponse, à copier ou à envoyer.
 - **Sites en ligne** : les actes à chercher rangés par site d'archives puis par commune, pour un arbre ou tous ceux du navigateur (CSV, impression).
 - **Énigmes** : une question, des hypothèses, les indices pour et contre, les témoins qui reviennent dans la famille proche.
   Rangées dans l'arbre (`_ENIG`) comme le journal, et retirées de l'export sans les vivants.
@@ -86,6 +93,7 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
   une page web enregistrée ou un format inconnu est proposé en téléchargement (seuls images, PDF, texte, son et vidéo s'ouvrent dans un onglet).
 - **Compte en ligne (optionnel)** : connexion par lien magique (e-mail, sans mot de passe), « Mes arbres », synchronisation automatique
   de l'arbre et des médias, détection des modifications faites sur un autre appareil. Sans configuration Supabase, l'application reste en mode local.
+- **Lien public** : le propriétaire peut montrer un arbre du compte sans que ses proches aient à s'inscrire, en lecture seule et sans les personnes vivantes.
 - Liste latérale virtualisée et filtrable (fluide sur de gros arbres), ouverte en tiroir (☰) sur téléphone ; thème clair/sombre ; impression de chaque page.
 
 ## Raccourcis clavier

@@ -4,9 +4,11 @@ import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useEditor } from '../editor'
 import { ancestorLabel, generationOf, layoutAscent } from '../gedcom/ascent'
 import { de, fullName, lifespan, parentsOf, splitPlace, unionsOf, type GEvent, type Media, type Person } from '../gedcom/model'
+import { inWords } from '../gedcom/dates'
 import { yearsBetween } from '../gedcom/period'
 import { isHidden } from '../gedcom/privacy'
 import { sosaNumbers, sosaRoot } from '../gedcom/sosa'
+import { isStory, storyBody, storyNote } from '../gedcom/story'
 import { isImage, useMediaUrl } from '../media'
 import { getPref, setPref } from '../storage'
 import { Empty, inSentence, Place, useDb } from './common'
@@ -21,11 +23,13 @@ interface Options {
   tree: boolean
   photos: boolean
   notes: boolean
+  /** le récit de vie remplace les phrases de la notice */
+  stories: boolean
   index: boolean
   /** des personnes vivantes, ne donner que le nom */
   discreet: boolean
 }
-const DEFAULTS: Options = { title: '', author: '', preface: '', gens: 5, tree: true, photos: true, notes: true, index: true, discreet: true }
+const DEFAULTS: Options = { title: '', author: '', preface: '', gens: 5, tree: true, photos: true, notes: true, stories: true, index: true, discreet: true }
 const ALL = 999
 const PHOTOS = 4
 
@@ -43,9 +47,9 @@ const portraitOf = (p: Person) => {
 }
 
 /** `data-waiting` : l'impression attend que l'image soit là. */
-function Picture({ media, className, caption }: { media: Media; className: string; caption?: string }) {
+function Picture({ media, className, caption, whole }: { media: Media; className: string; caption?: string; /** toute la photo, même si un visage y est désigné */ whole?: boolean }) {
   const file = useMediaUrl(media.file)
-  const url = useCropped(file, media.crop)
+  const url = useCropped(file, whole && media.face ? undefined : media.crop)
   if (file === null) return null
   return (
     <figure className={className} data-waiting={url ? undefined : true}>
@@ -54,9 +58,6 @@ function Picture({ media, className, caption }: { media: Media; className: strin
     </figure>
   )
 }
-
-/** Les repères « ~ », « < » et « > » s'écrivent en toutes lettres dans un livre. */
-const inWords = (s: string) => s.replace(/~\s*/g, 'vers ').replace(/<\s*/g, 'avant ').replace(/>\s*/g, 'après ')
 
 function When({ e }: { e: GEvent }) {
   return (
@@ -149,6 +150,7 @@ export function Book({ treeId, treeName }: { treeId?: string; treeName: string }
     const photos = o.photos && !quiet(p) ? p.media.filter((m) => m !== portrait && isImage(m.file, m.form)).slice(0, PHOTOS) : []
     const age = p.death?.tag === 'DEAT' ? yearsBetween(p.birth?.date, p.death.date) : undefined
     const child = p.sex === 'F' ? 'Fille' : p.sex === 'M' ? 'Fils' : 'Enfant'
+    const story = o.stories && !quiet(p) ? storyNote(p) : undefined
     return (
       <article className="book-person" key={p.id} id={anchor(n)}>
         {portrait && <Picture media={portrait} className="book-portrait" />}
@@ -158,6 +160,7 @@ export function Book({ treeId, treeName }: { treeId?: string; treeName: string }
         <p className="book-relation">
           {[n > 1n && ancestorLabel(generationOf(n), p.sex), life(p)].filter(Boolean).join(' · ')}
         </p>
+        {story && <p className="book-note">{storyBody(story)}</p>}
         {(father || mother) && (
           <p>
             {child} {father && name(father, de)}
@@ -165,7 +168,7 @@ export function Book({ treeId, treeName }: { treeId?: string; treeName: string }
             {mother && name(mother, de)}.
           </p>
         )}
-        {!quiet(p) && (
+        {!quiet(p) && !story && (
           <>
             {p.birth && (p.birth.date || p.birth.place) && (
               <p>
@@ -210,17 +213,17 @@ export function Book({ treeId, treeName }: { treeId?: string; treeName: string }
             </div>
           )
         })}
-        {!quiet(p) && p.death && (p.death.date || p.death.place) && (
+        {!quiet(p) && !story && p.death && (p.death.date || p.death.place) && (
           <p>
             {p.death.tag === 'DEAT' ? 'Décédé' : 'Inhumé'}
             {e(p)} <When e={p.death} />
             {age !== undefined && `, à ${age} an${age > 1 ? 's' : ''}`}.
           </p>
         )}
-        {o.notes && !quiet(p) && p.notes.map((text, i) => <p className="book-note" key={i}>{text}</p>)}
+        {o.notes && !quiet(p) && p.notes.filter((text) => !isStory(text)).map((text, i) => <p className="book-note" key={i}>{text}</p>)}
         {photos.length > 0 && (
           <div className="book-photos">
-            {photos.map((m) => <Picture key={m.file} media={m} className="book-photo" caption={m.title ?? m.type} />)}
+            {photos.map((m) => <Picture key={m.file} media={m} className="book-photo" whole caption={m.title ?? m.type} />)}
           </div>
         )}
       </article>
@@ -263,7 +266,7 @@ export function Book({ treeId, treeName }: { treeId?: string; treeName: string }
     setTimeout(() => window.print(), 60)
   }
 
-  const check = (key: 'tree' | 'photos' | 'notes' | 'index' | 'discreet', label: string) => (
+  const check = (key: 'tree' | 'photos' | 'notes' | 'stories' | 'index' | 'discreet', label: string) => (
     <label className="book-check">
       <input type="checkbox" checked={o[key]} onChange={(ev) => set({ [key]: ev.target.checked })} /> {label}
     </label>
@@ -309,6 +312,7 @@ export function Book({ treeId, treeName }: { treeId?: string; treeName: string }
           {check('tree', 'Arbre')}
           {check('photos', 'Photos')}
           {check('notes', 'Notes')}
+          {check('stories', 'Récits de vie')}
           {check('index', 'Index')}
           {check('discreet', 'Personnes vivantes : le nom seulement')}
         </div>
@@ -319,7 +323,7 @@ export function Book({ treeId, treeName }: { treeId?: string; treeName: string }
           </button>{' '}
           · {people.length.toLocaleString('fr-FR')} notice{people.length > 1 ? 's' : ''}.
           {canExport ? ' Pour un PDF, choisissez « Enregistrer au format PDF » comme imprimante.' : ' Le propriétaire de cet arbre n’autorise pas l’export.'}
-          {o.notes && o.discreet && ' Relisez les notes : elles peuvent citer des personnes vivantes.'}
+          {(o.notes || o.stories) && o.discreet && ' Relisez les notes et les récits : ils peuvent citer des personnes vivantes.'}
         </p>
         {picking && (
           <PersonPicker

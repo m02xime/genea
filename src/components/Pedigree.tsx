@@ -5,7 +5,7 @@ import { de, fullName, lifespan, otherParentsOf, parentsOf, siblingsOf, splitPla
 import { sosaNumbers, sosaRoot } from '../gedcom/sosa'
 import { go } from '../router'
 import { getPref, setPref } from '../storage'
-import { AncestorPanel, BranchLegend, Disc, GenSelect } from './AncestorPanel'
+import { AncestorPanel, BranchLegend, Disc, GenSelect, useSettings } from './AncestorPanel'
 import { Empty, SexDot, useDb } from './common'
 import { AddPersonDialog } from './EditDialogs'
 import { TreeCanvas, type CanvasHandle } from './TreeCanvas'
@@ -136,6 +136,7 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
   const [choosingChild, setChoosingChild] = useState(false)
   const [adding, setAdding] = useState<{ child: Person; relation: 'father' | 'mother' } | null>(null)
   const canvas = useRef<CanvasHandle>(null)
+  const { settings, settingsButton } = useSettings()
   const root = db.persons.get(id)
 
   const views = useMemo(() => (root ? viewsOf(db, root) : []), [db, root])
@@ -276,7 +277,7 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
   }
 
   return (
-    <div className="pedigree-page wide">
+    <div className={`pedigree-page wide ${settings}`}>
       <div className="toolbar">
         <h1>
           {spouse ? 'Belle-famille de' : 'Ascendance de'} {root.given} <span className="surname">{root.surname}</span>
@@ -288,6 +289,7 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
           </span>
         )}
         {modes}
+        {settingsButton}
         <div className="seg ped-moves">
           <button onClick={() => parentCell && recenter(parentCell)} disabled={!parentCell} title="Centrer l’arbre sur le parent (↑)">↑ Parent</button>
           <button

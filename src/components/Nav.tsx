@@ -1,6 +1,6 @@
 // Navigation : onglets en haut sur ordinateur, barre du bas sur téléphone.
 
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { href } from '../router'
 import { Modal } from './forms'
 import { Icon, type IconName } from './Icon'
@@ -9,11 +9,15 @@ import { Menu } from './Menu'
 type Page = [view: string, label: string]
 
 const PERSON: Page[] = [['fiche', 'Fiche'], ['famille', 'Famille'], ['arbre', 'Ascendance'], ['descendance', 'Descendance']]
-const TREE: Page[] = [['parente', 'Parenté'], ['carte', 'Carte'], ['frise', 'Frise'], ['statistiques', 'Statistiques'], ['recherche', 'Recherche'], ['verifier', 'Vérifier']]
-const LISTS: Page[] = [['noms', 'Patronymes'], ['lieux', 'Lieux'], ['metiers', 'Métiers'], ['sources', 'Sources'], ['album', 'Album'], ['livre', 'Livre de famille']]
+const GROUPS: [title: string, pages: Page[]][] = [
+  ['Personne', PERSON],
+  ['Arbre', [['parente', 'Parenté'], ['carte', 'Carte'], ['frise', 'Frise'], ['noms', 'Patronymes'], ['lieux', 'Lieux'], ['metiers', 'Métiers'], ['statistiques', 'Statistiques']]],
+  ['Recherches', [['recherche', 'Recherche en archives'], ['verifier', 'Vérifier l’arbre'], ['sources', 'Sources']]],
+  ['Documents', [['album', 'Album'], ['livre', 'Livre de famille']]],
+]
 
 export const PERSON_VIEWS = PERSON.map(([v]) => v)
-export const pageTitle = (view: string) => [...PERSON, ...TREE, ...LISTS].find(([v]) => v === view)?.[1]
+export const pageTitle = (view: string) => GROUPS.flatMap(([, pages]) => pages).find(([v]) => v === view)?.[1]
 
 interface Props {
   /** page affichée */
@@ -32,24 +36,19 @@ function PageLink({ page: [view, label], tab, personId, icon }: Props & { page: 
 }
 
 export function Tabs(props: Props) {
-  const links = useRef<HTMLDivElement>(null)
-  // Fenêtre étroite : l'onglet actif reste visible dans la barre qui défile
-  useEffect(() => {
-    links.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' })
-  }, [props.tab])
-  const list = LISTS.find(([v]) => v === props.tab)
   return (
     <nav className="tabs" aria-label="Pages">
-      <div className="tabs-links" ref={links}>
-        {[['accueil', 'Accueil'] as Page, ...PERSON, ...TREE].map((p) => (
-          <PageLink key={p[0]} page={p} {...props} />
-        ))}
-      </div>
-      <Menu className="tabs-more" buttonClass={list ? 'on' : ''} label="Patronymes, lieux, métiers, sources, album, livre de famille" button={<>{list?.[1] ?? 'Plus'} ▾</>}>
-        {LISTS.map((p) => (
-          <PageLink key={p[0]} page={p} {...props} />
-        ))}
-      </Menu>
+      <PageLink page={['accueil', 'Accueil']} {...props} />
+      {GROUPS.map(([title, pages]) => {
+        const here = pages.find(([v]) => v === props.tab)
+        return (
+          <Menu key={title} className="tabs-group" buttonClass={here ? 'on' : ''} label={`${title} : ${pages.map(([, label]) => label.toLowerCase()).join(', ')}`} button={<>{title} ▾</>}>
+            {pages.map((p) => (
+              <PageLink key={p[0]} page={p} {...props} />
+            ))}
+          </Menu>
+        )
+      })}
     </nav>
   )
 }
@@ -76,13 +75,7 @@ export function BottomNav({ onList, ...props }: Props & { onList: () => void }) 
       {more && (
         <Modal title="Toutes les pages" onClose={() => setMore(false)}>
           <div className="pages" onClick={(e) => (e.target as Element).closest('a') && setMore(false)}>
-            {(
-              [
-                ['Personne', PERSON],
-                ['Arbre', TREE],
-                ['Listes et documents', LISTS],
-              ] as [string, Page[]][]
-            ).map(([title, pages]) => (
+            {GROUPS.map(([title, pages]) => (
               <section key={title}>
                 <h3>{title}</h3>
                 <div className="pages-grid">

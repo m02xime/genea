@@ -21,6 +21,11 @@
 2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
 2 SOUR @S1@
 3 PAGE Acte n°412
+2 OBJE
+3 FILE exemple/acte-412.jpg
+4 FORM jpg
+5 MEDI Acte de naissance
+4 TITL Acte n° 412
 1 OCCU Instituteur
 2 DATE 1945
 2 PLAC Villeurbanne, 69266, Rhône, Auvergne-Rhône-Alpes, France,
@@ -34,8 +39,30 @@
 1 NOTE Lucien était passionné d'histoire locale. Il a tenu un journal pendant toute la gue
 2 CONC rre.
 2 CONT Ce journal a été retrouvé en 2005 dans le grenier familial.
+1 CENS
+2 DATE 1921
+2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+2 ADDR 14 rue Mercière
+2 AGE 0y
 1 FAMC @F1@
 1 FAMS @F3@
+1 OBJE
+2 FILE exemple/lucien-1945.jpg
+3 FORM jpg
+4 MEDI Portrait
+3 TITL Lucien en 1945
+2 _PRIM Y
+1 OBJE
+2 FILE exemple/famille-1957.jpg
+3 FORM jpg
+4 MEDI Photo
+3 TITL En famille, vers 1957
+2 _CROP
+3 TOP 133
+3 LEFT 318
+3 HEIGHT 158
+3 WIDTH 134
+2 _FACE Y
 0 @I2@ INDI
 1 NAME Jeanne /DURAND/
 1 SEX F
@@ -43,11 +70,30 @@
 2 DATE ABT 1924
 2 PLAC Grenoble, 38185, Isère, Auvergne-Rhône-Alpes, France,
 1 OCCU Couturière
+2 DATE 1946
+2 PLAC Grenoble, 38185, Isère, Auvergne-Rhône-Alpes, France,
 1 DEAT
 2 DATE 22 NOV 2010
 2 PLAC Villeurbanne, 69266, Rhône, Auvergne-Rhône-Alpes, France,
 1 FAMC @F2@
 1 FAMS @F3@
+1 OBJE
+2 FILE exemple/jeanne-1946.jpg
+3 FORM jpg
+4 MEDI Portrait
+3 TITL Jeanne en 1946
+2 _PRIM Y
+1 OBJE
+2 FILE exemple/famille-1957.jpg
+3 FORM jpg
+4 MEDI Photo
+3 TITL En famille, vers 1957
+2 _CROP
+3 TOP 163
+3 LEFT 552
+3 HEIGHT 148
+3 WIDTH 126
+2 _FACE NEW
 0 @I3@ INDI
 1 NAME Pierre /MARTIN/
 1 SEX M
@@ -59,8 +105,24 @@
 1 DEAT
 2 DATE 11 JAN 1952
 2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+1 CENS
+2 DATE 1921
+2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+2 ADDR 14 rue Mercière
+2 AGE 31y
 1 FAMC @F4@
 1 FAMS @F1@
+1 OBJE
+2 FILE exemple/mariage-1916.jpg
+3 FORM jpg
+4 MEDI Photo
+3 TITL Mariage de Pierre et Marie Louise
+2 _CROP
+3 TOP 133
+3 LEFT 231
+3 HEIGHT 187
+3 WIDTH 159
+2 _FACE NEW
 0 @I4@ INDI
 1 NAME Marie Louise /BERNARD/
 1 SEX F
@@ -69,8 +131,24 @@
 2 PLAC Montbrison, 42147, Loire, Auvergne-Rhône-Alpes, France,
 1 DEAT
 2 DATE BEF 1960
+1 CENS
+2 DATE 1921
+2 PLAC Lyon, 69123, Rhône, Auvergne-Rhône-Alpes, France,
+2 ADDR 14 rue Mercière
+2 AGE 26y
 1 FAMC @F5@
 1 FAMS @F1@
+1 OBJE
+2 FILE exemple/mariage-1916.jpg
+3 FORM jpg
+4 MEDI Photo
+3 TITL Mariage de Pierre et Marie Louise
+2 _CROP
+3 TOP 168
+3 LEFT 420
+3 HEIGHT 177
+3 WIDTH 150
+2 _FACE NEW
 0 @I5@ INDI
 1 NAME Henri /DURAND/
 1 SEX M
@@ -78,6 +156,8 @@
 2 DATE 1898
 2 PLAC Grenoble, 38185, Isère, Auvergne-Rhône-Alpes, France,
 1 OCCU Gantier
+2 DATE 1926
+2 PLAC Grenoble, 38185, Isère, Auvergne-Rhône-Alpes, France,
 1 DEAT
 2 DATE 1971
 1 FAMS @F2@
@@ -95,6 +175,8 @@
 2 DATE @#DFRENCH R@ 18 BRUM 8
 2 PLAC Saint-Étienne, 42218, Loire, Auvergne-Rhône-Alpes, France,
 1 OCCU Passementier
+2 DATE 1830
+2 PLAC Saint-Étienne, 42218, Loire, Auvergne-Rhône-Alpes, France,
 1 DEAT
 2 DATE 4 AUG 1871
 2 PLAC Saint-Étienne, 42218, Loire, Auvergne-Rhône-Alpes, France,
@@ -151,6 +233,17 @@
 1 OCCU Ingénieur
 1 FAMC @F3@
 1 FAMS @F7@
+1 OBJE
+2 FILE exemple/famille-1957.jpg
+3 FORM jpg
+4 MEDI Photo
+3 TITL En famille, vers 1957
+2 _CROP
+3 TOP 391
+3 LEFT 302
+3 HEIGHT 124
+3 WIDTH 106
+2 _FACE NEW
 0 @I14@ INDI
 1 NAME Hélène /MARTIN/
 1 SEX F
@@ -158,6 +251,17 @@
 2 DATE 21 APR 1952
 2 PLAC Villeurbanne, 69266, Rhône, Auvergne-Rhône-Alpes, France,
 1 FAMC @F3@
+1 OBJE
+2 FILE exemple/famille-1957.jpg
+3 FORM jpg
+4 MEDI Photo
+3 TITL En famille, vers 1957
+2 _CROP
+3 TOP 416
+3 LEFT 597
+3 HEIGHT 115
+3 WIDTH 97
+2 _FACE NEW
 0 @I15@ INDI
 1 NAME Sophie /LEFÈVRE/
 1 SEX F
@@ -207,6 +311,11 @@
 2 DATE 19 APR 1916
 2 PLAC Montbrison, 42147, Loire, Auvergne-Rhône-Alpes, France,
 2 SOUR @S2@
+2 OBJE
+3 FILE exemple/mariage-1916.jpg
+4 FORM jpg
+5 MEDI Photo
+4 TITL Mariage de Pierre et Marie Louise
 1 CHIL @I18@
 1 CHIL @I1@
 1 CHIL @I19@

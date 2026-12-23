@@ -3,6 +3,7 @@
 import { PRIVATE_TAGS } from './journal'
 import { normalize, type Database } from './model'
 import { child, children, makeNode, type GNode } from './parse'
+import { filePath } from './text'
 import { lifeStatus } from './period'
 
 /** Liens gardés pour que la personne masquée tienne sa place entre ses parents et ses enfants. */
@@ -52,9 +53,14 @@ export function nameShield(names: { given: string; surname: string }[]): (text: 
 export function withoutLiving(db: Database): { roots: GNode[]; hidden: number } {
   const hidden = new Set([...db.persons.keys()].filter((id) => isHidden(db, id)))
   const shield = nameShield([...hidden].map((id) => db.persons.get(id)!))
+  // Une photo qui est aussi sur la fiche d'une personne masquée la montrerait sans doute : elle ne part pas
+  const faces = new Set([...hidden].flatMap((id) => db.persons.get(id)!.media.map((m) => m.file)))
+  const shows = (n: GNode) => faces.size > 0 && n.tag === 'OBJE' && children(n, 'FILE').some((f) => faces.has(filePath(f.value, db.v7)))
+  const banned = new Set(db.roots.filter(shows).map((r) => r.xref))
   // Une relation (parrain, témoin…) vers une personne masquée disparaît, où qu'elle soit écrite
   const strip = (n: GNode): GNode => {
     n.children = n.children.filter((c) => !(['ASSO', '_ASSO', 'ALIA', '_WITN'].includes(c.tag) && c.pointer && hidden.has(c.pointer)))
+    n.children = n.children.filter((c) => !shows(c) && !(c.tag === 'OBJE' && c.pointer && banned.has(c.pointer)))
     // Les coordonnées de qui a établi le fichier ne partent pas avec lui
     if (n.tag === 'SUBM') n.children = n.children.filter((c) => c.tag === 'NAME')
     // Un nom cité dans une note, une transcription ou un titre

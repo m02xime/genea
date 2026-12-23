@@ -102,6 +102,14 @@ Avec un domaine personnel, l'ajouter aussi dans les *Redirect URLs* de Supabase.
 - Les médias restent rangés chez le propriétaire (`<propriétaire>/<arbre>/medias/…`), y compris ceux ajoutés par un membre.
 - Deux personnes qui modifient l'arbre au même moment : la seconde à enregistrer voit le « Conflit » et choisit la version à garder.
 
+### Lien public
+
+- Dans « Partager… », le propriétaire crée une adresse `…/#/lien/<jeton>` (une par arbre). Qui l'ouvre voit l'arbre sans compte, en lecture seule,
+  à partir de la même copie sans les personnes vivantes que le droit « Restreint ». L'arbre complet n'est jamais envoyé.
+- Une photo ou un document présent sur la fiche d'une personne vivante n'est pas transmis. Les autres photos et les notes sont à relire avant de donner le lien.
+- Les fichiers ne s'ouvrent qu'avec le jeton, envoyé dans l'en-tête `x-genea-link` et vérifié par la base (`link_opens`).
+- Supprimer le lien ferme l'accès aussitôt ; l'arbre quitte les appareils des visiteurs à la prochaine ouverture en ligne. En créer un autre donne une nouvelle adresse.
+
 **Mise à jour d'une base existante** : réexécuter tout le fichier [`supabase/schema.sql`](supabase/schema.sql) dans **SQL Editor**
 (il peut être relancé sans risque). Les personnes déjà invitées gardent le droit de modifier. Tant que ce n'est pas fait, l'application
 fonctionne comme avant, sans les droits que la base ne connaît pas encore.

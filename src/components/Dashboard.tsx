@@ -60,6 +60,7 @@ export function Dashboard({ fileName, encoding, homeId, treeId, onReimport }: Pr
 
   const home = homeId ? db.persons.get(homeId) : undefined
   const root = sosaRoot(db)
+  const start = home ?? root
   const checks = useMemo(() => {
     const ignored = readIgnored(treeId)
     return { issues: checkTree(db).filter((i) => !ignored.has(i.key)).length, front: researchFront(db, readGapsIgnored(treeId), readJournal(db)).open.length }
@@ -135,6 +136,18 @@ export function Dashboard({ fileName, encoding, homeId, treeId, onReimport }: Pr
             </p>
           </section>
         )}
+
+        <section className="card">
+          <h2>Explorer</h2>
+          <div className="dash-tiles">
+            {start && <a href={href('famille', start.id)}><b>Famille</b><span>{start.given.split(' ')[0] || 'La personne'} et ses proches, sur un plan</span></a>}
+            {start && <a href={href('arbre', start.id)}><b>Ascendance</b><span>en arbre, en roue ou en liste</span></a>}
+            <a href={href('frise')}><b>Frise</b><span>les vies face à l’histoire</span></a>
+            <a href={href('carte')}><b>Carte</b><span>lieux et déplacements</span></a>
+            <a href={href('album')}><b>Album</b><span>photos et actes</span></a>
+            <a href={href('livre')}><b>Livre de famille</b><span>à imprimer ou à offrir</span></a>
+          </div>
+        </section>
 
         <section className="card">
           <h2>Faire avancer l’arbre</h2>

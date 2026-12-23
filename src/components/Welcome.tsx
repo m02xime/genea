@@ -1,6 +1,9 @@
+import { zipSync } from 'fflate'
 import { useRef, useState, type ReactNode } from 'react'
 import type { NewPersonInput } from '../gedcom/edit'
 import type { Sex } from '../gedcom/model'
+
+const EXAMPLE_PHOTOS = ['acte-412', 'famille-1957', 'jeanne-1946', 'lucien-1945', 'mariage-1916'].map((n) => `exemple/${n}.jpg`)
 
 interface Props {
   onFile: (name: string, buffer: ArrayBuffer) => void
@@ -23,11 +26,18 @@ export function Welcome({ onFile, onNewTree, loading, error, cloud }: Props) {
 
   const loadExample = async () => {
     setProblem(undefined)
-    const buffer = await fetch('./exemple.ged').then(
-      (res) => (res.ok ? res.arrayBuffer() : undefined),
-      () => undefined,
-    )
-    if (buffer) onFile('exemple.ged', buffer)
+    const get = (path: string) =>
+      fetch(`./${path}`).then(
+        (res) => (res.ok ? res.arrayBuffer() : undefined),
+        () => undefined,
+      )
+    const [tree, ...photos] = await Promise.all(['exemple.ged', ...EXAMPLE_PHOTOS].map(get))
+    // L'arbre et ses photos s'ouvrent comme une archive importée ; une photo qui manque ne bloque rien
+    if (tree) {
+      const files: Record<string, Uint8Array> = { 'exemple.ged': new Uint8Array(tree) }
+      EXAMPLE_PHOTOS.forEach((path, i) => photos[i] && (files[path] = new Uint8Array(photos[i]!)))
+      onFile('exemple.zip', zipSync(files, { level: 0 }).buffer as ArrayBuffer)
+    }
     else setProblem('L’exemple n’a pas pu être chargé : vérifiez votre connexion.')
   }
 

@@ -177,7 +177,7 @@ export function WitnessEditor({ value, onChange }: { value: WitnessInput[]; onCh
 }
 
 /** Image de l'acte à côté du formulaire, pour lire en saisissant. */
-function Preview({ file }: { file: File }) {
+export function Preview({ file }: { file: File }) {
   const [url, setUrl] = useState<string>()
   const [zoom, setZoom] = useState(1)
   useEffect(() => {
