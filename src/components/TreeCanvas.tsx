@@ -49,6 +49,41 @@ const kept = new Map<string, { x: number; y: number; k: number }>()
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 /** Largeur utile d'une page A4, en pixels : debout pour un dessin carré, couchée pour un arbre large. */
 const PAPER = { portrait: 700, landscape: 1040 }
+/** Places des cases (`data-glide`) et vue, pour les faire glisser jusqu'à leur nouvelle place. */
+interface Scene {
+  cards: Map<string, { x: number; y: number }>
+  view: View
+}
+/** Dernier dessin quitté : recentrer l'arbre en ouvre un autre, où l'on retrouve les mêmes personnes. */
+let left: (Scene & { at: number }) | undefined
+function cardsOf(root: HTMLElement | null) {
+  const out = new Map<string, { x: number; y: number; el: HTMLElement }>()
+  for (const el of root?.querySelectorAll<HTMLElement>('[data-glide]') ?? []) {
+    const key = el.dataset.glide!
+    if (!out.has(key)) out.set(key, { x: parseFloat(el.style.left), y: parseFloat(el.style.top), el })
+  }
+  return out
+}
+function glide(before: Scene, cards: ReturnType<typeof cardsOf>, view: View, root: HTMLElement) {
+  if (!before.cards.size || cards.size > 250 || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const timing = { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+  const zoom = before.view.k / view.k
+  let moved = false
+  for (const [key, { x, y, el }] of cards) {
+    const from = before.cards.get(key)
+    if (!from) {
+      el.animate({ opacity: [0, 1] }, { duration: 300, delay: 80, easing: 'ease-out', fill: 'backwards' })
+      moved = true
+      continue
+    }
+    const dx = (before.view.x + from.x * before.view.k - view.x) / view.k - x
+    const dy = (before.view.y + from.y * before.view.k - view.y) / view.k - y
+    if (Math.abs(dx) + Math.abs(dy) < 1 && Math.abs(zoom - 1) < 0.01) continue
+    moved = true
+    el.animate({ transform: [`translate(${dx}px, ${dy}px) scale(${zoom})`, 'none'], transformOrigin: ['0 0', '0 0'] }, timing)
+  }
+  if (moved) root.querySelector('.tc-lines')?.animate({ opacity: [0, 1] }, { duration: 260, delay: 220, easing: 'ease-out', fill: 'backwards' })
+}
 const EVERYTHING: Box = { x: -1e9, y: -1e9, w: 2e9, h: 2e9 }
 
 export const TreeCanvas = forwardRef<CanvasHandle, Props>(function TreeCanvas(props, handle) {
@@ -179,7 +214,7 @@ export const TreeCanvas = forwardRef<CanvasHandle, Props>(function TreeCanvas(pr
       printing = on
       setReady(on ? EVERYTHING : drawn)
     }
-    return { fit, center, zoomAt, zoomBy, pan, show, measure, open, settle, print, stop, release, scaleNow: () => view.k, screenOf: () => size }
+    return { fit, center, zoomAt, zoomBy, pan, show, measure, open, settle, print, stop, release, scaleNow: () => view.k, viewNow: () => view, screenOf: () => size }
   })
   useImperativeHandle(handle, () => ({ center: (box) => tools.center(box), fit: () => tools.fit() }), [tools])
 
@@ -206,12 +241,36 @@ export const TreeCanvas = forwardRef<CanvasHandle, Props>(function TreeCanvas(pr
     }
   }, [tools])
 
+  // Avant tout changement de vue : d'où partent les cases
+  const cards = useRef<Scene['cards']>(new Map())
+  const before = useRef<Scene>()
+  useLayoutEffect(() => {
+    if (cards.current.size) before.current = { cards: cards.current, view: tools.viewNow() }
+    else if (left && performance.now() - left.at < 1000) before.current = left
+    left = undefined
+  }, [name, bounds.x, bounds.y, bounds.w, bounds.h, tools])
+  useLayoutEffect(
+    () => () => {
+      if (cards.current.size) left = { cards: cards.current, view: tools.viewNow(), at: performance.now() }
+    },
+    [tools],
+  )
+
   const opened = useRef(false)
   useLayoutEffect(() => {
     tools.open(opened.current)
     opened.current = true
   }, [name, tools])
   useLayoutEffect(() => tools.settle(), [bounds.x, bounds.y, bounds.w, bounds.h, tools])
+
+  // Après la nouvelle vue : les cases y glissent. Rien n'est encore dessiné au tout premier passage.
+  useLayoutEffect(() => {
+    const now = cardsOf(layer.current)
+    if (!now.size) return
+    if (before.current) glide(before.current, now, tools.viewNow(), layer.current!)
+    before.current = undefined
+    cards.current = now
+  })
 
   // À l'impression, tout le dessin est sur la page, à la largeur du papier
   useEffect(() => {
