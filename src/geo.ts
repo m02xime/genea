@@ -48,8 +48,17 @@ interface Commune {
 async function geocodeFrance(raw: string, signal: AbortSignal): Promise<LatLon | null | undefined> {
   const name = splitPlace(raw).name
   const code = raw.split(',').map((p) => p.trim()).find((p) => /^(\d{5}|2[AB]\d{3})$/i.test(p))
-  if (!code) return undefined
   const toLatLon = (c?: Commune): LatLon | undefined => (c?.centre ? [c.centre.coordinates[1], c.centre.coordinates[0]] : undefined)
+  // « Rouen (76) » : le numéro du département suffit à départager les homonymes
+  const [, short, number] = /^(.+?)\s*\((\d{2,3}|2[AB])\)$/i.exec(name) ?? []
+  if (!code && number) {
+    const list: Commune[] | undefined = await getJson(
+      `https://geo.api.gouv.fr/communes?nom=${encodeURIComponent(short)}&codeDepartement=${number.toUpperCase()}&fields=nom,centre&limit=5`,
+      signal,
+    ).catch(() => undefined)
+    return toLatLon(list?.find((c) => simplify(c.nom) === simplify(short)) ?? list?.find((c) => sameName(c.nom, short)))
+  }
+  if (!code) return undefined
 
   const byInsee: Commune | undefined = await getJson(`https://geo.api.gouv.fr/communes/${code}?fields=nom,centre`, signal).catch(() => undefined)
   if (byInsee && sameName(byInsee.nom, name)) return toLatLon(byInsee)

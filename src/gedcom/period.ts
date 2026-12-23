@@ -124,6 +124,8 @@ const plus = (y: number | undefined, n: number) => (y === undefined ? undefined 
 const year = (d: GDate | undefined) => yearLabel(d) ?? d?.text ?? ''
 /** Événements qui peuvent avoir lieu après la mort. */
 const AFTER_DEATH = new Set(['DEAT', 'BURI', 'CREM', 'PROB', 'WILL', '_FUN', 'EVEN', 'FACT'])
+/** Événement écrit par la saisie d'un acte, quand un parent y est dit vivant. */
+export const ALIVE = 'Vivant à cette date'
 
 export function birthPeriod(db: Database, p: Person): Period | undefined {
   const r = new Range()
@@ -168,7 +170,7 @@ export function deathPeriod(db: Database, p: Person): Period | undefined {
     if (e === p.birth) continue
     const b = yearBounds(e.date)
     if (e.tag === 'BURI' || e.tag === 'CREM') r.atMost(b.max, `${e.label.toLowerCase()} en ${year(e.date)}`)
-    else if (!AFTER_DEATH.has(e.tag)) r.atLeast(b.min, `${e.label.toLowerCase()} en ${year(e.date)}`)
+    else if (!AFTER_DEATH.has(e.tag) || e.type === ALIVE) r.atLeast(b.min, `${e.label.toLowerCase()} en ${year(e.date)}`)
   }
   for (const u of unionsOf(db, p)) {
     r.atLeast(yearBounds(u.family.marriage?.date).min, `mariage en ${year(u.family.marriage?.date)}`)

@@ -100,10 +100,13 @@ export function deleteReading(db: Database, id: string) {
   if (node) removeRoot(db, node)
 }
 
-/** Reprend le journal de `from` dans `to` (mise à jour de l'arbre depuis un nouveau fichier, qui ne le contient pas). */
+/** Notes de travail du chercheur : ni données de l'arbre, ni à donner avec lui. */
+export const PRIVATE_TAGS = [JOURNAL_TAG, '_ENIG']
+
+/** Reprend le journal et les énigmes de `from` dans `to` (mise à jour de l'arbre depuis un nouveau fichier, qui ne les contient pas). */
 export function keepJournal(from: GNode[], to: Database) {
   const known = new Set(to.roots.map((r) => r.xref))
-  for (const r of from) if (r.tag === JOURNAL_TAG && !known.has(r.xref)) insertRoot(to, r)
+  for (const r of from) if (PRIVATE_TAGS.includes(r.tag) && !known.has(r.xref)) insertRoot(to, r)
 }
 
 export const samePlace = (a: string, b: string) => {

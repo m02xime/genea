@@ -1,6 +1,6 @@
 // Copie de l'arbre à donner : les personnes sans doute vivantes n'y sont plus que des cases anonymes.
 
-import { JOURNAL_TAG } from './journal'
+import { PRIVATE_TAGS } from './journal'
 import type { Database } from './model'
 import { child, children, makeNode, type GNode } from './parse'
 import { lifeStatus } from './period'
@@ -25,7 +25,7 @@ export function withoutLiving(db: Database): { roots: GNode[]; hidden: number } 
     return n
   }
   const roots = db.roots
-    .filter((r) => r.tag !== JOURNAL_TAG)
+    .filter((r) => !PRIVATE_TAGS.includes(r.tag))
     .map((r) => {
       if (r.tag === 'INDI' && hidden.has(r.xref!)) {
         const sex = child(r, 'SEX')

@@ -8,6 +8,7 @@ import { bloodLinks } from '../gedcom/kinship'
 import { birthPeriod, deathPeriod, lifeStatus, marriagePeriod, periodText, usefulPeriod, type Period } from '../gedcom/period'
 import { setSosaRoot, sosaNumbers, sosaRoot, sosaRootIsDeclared } from '../gedcom/sosa'
 import { useEditor } from '../editor'
+import { ActDialog } from './ActDialog'
 import { FavoriteStar } from '../favorites'
 import { href } from '../router'
 import { Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common'
@@ -31,6 +32,7 @@ type Dialog =
   | { type: 'event'; owner: GNode; kind: 'INDI' | 'FAM'; event?: GEvent; defaultTag?: string }
   | { type: 'notes' }
   | { type: 'merge' }
+  | { type: 'act' }
   | { type: 'citations' }
   | { type: 'add'; relation: Relation; familyId?: string }
   | { type: 'media'; media?: Media; files?: File[]; owner?: GNode }
@@ -257,6 +259,9 @@ export function PersonPage({ id }: { id: string }) {
               Parcours
             </a>
           )}
+          <button type="button" className="btn" onClick={() => setDialog({ type: 'act' })} title="Naissance, mariage ou décès : l’événement, les parents, les témoins, la source et l’image en une fois">
+            <Icon name="edit" size={16} /> Saisir un acte
+          </button>
           <button type="button" className="btn" onClick={() => setDialog({ type: 'merge' })} title="Une autre fiche désigne la même personne">
             Fusionner…
           </button>
@@ -497,6 +502,19 @@ export function PersonPage({ id }: { id: string }) {
                       </div>
                       {editable && (
                         <>
+                          {e.witnesses.length > 0 && (
+                            <div className="small muted">
+                              {e.witnesses.map((w, k) => {
+                                const who = w.personId ? db.persons.get(w.personId) : undefined
+                                return (
+                                  <span key={k}>
+                                    {k > 0 && ' · '}
+                                    {w.role} : {who ? <PersonLink p={who} /> : w.name ?? 'fiche supprimée'}
+                                  </span>
+                                )
+                              })}
+                            </div>
+                          )}
                           <Notes list={e.notes} />
                           <Citations list={e.citations} onMedia={openMedia} />
                           {e.media.length > 0 && (
@@ -623,6 +641,7 @@ export function PersonPage({ id }: { id: string }) {
       {dialog?.type === 'event' && <EventDialog owner={dialog.owner} kind={dialog.kind} event={dialog.event} defaultTag={dialog.defaultTag} onClose={close} />}
       {dialog?.type === 'notes' && <NotesDialog owner={p.node} notes={p.notes} onClose={close} />}
       {dialog?.type === 'citations' && <CitationsDialog owner={p.node} citations={p.citations} onClose={close} />}
+      {dialog?.type === 'act' && <ActDialog start={{ kind: !p.birth ? 'naissance' : undefined, personId: p.id }} onClose={close} />}
       {dialog?.type === 'merge' && <MergeDialog a={p} onClose={close} open />}
       {dialog?.type === 'add' && <AddPersonDialog person={p} relation={dialog.relation} familyId={dialog.familyId} onClose={close} />}
     </article>

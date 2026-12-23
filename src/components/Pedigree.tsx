@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ancestorLabel, boundsOf, depthOf, layoutAscent, type Cell } from '../gedcom/ascent'
 import { fullName, lifespan, otherParentsOf, parentsOf, siblingsOf, splitPlace, unionsOf, type Database, type Family, type Person } from '../gedcom/model'
-import { go, href } from '../router'
 import { sosaNumbers, sosaRoot } from '../gedcom/sosa'
+import { go } from '../router'
 import { getPref, setPref } from '../storage'
-import { Empty, PersonChip, SexDot, useDb } from './common'
+import { AncestorPanel, BranchLegend, Disc, GenSelect } from './AncestorPanel'
+import { Empty, SexDot, useDb } from './common'
 import { AddPersonDialog } from './EditDialogs'
-import { openOnKey } from './forms'
+import { TreeCanvas, type CanvasHandle } from './TreeCanvas'
 import { AncestryList, ModeSeg, Wheel, type AncestryMode } from './Wheel'
 
 // Chemin de descente : en remontant vers un ancêtre, on retient l'enfant d'où l'on vient,
@@ -30,28 +32,6 @@ function rememberPath(steps: [string, string][]) {
 
 /** « son épouse », « son époux », « son conjoint » */
 const relWord = (p: Person) => (p.sex === 'M' ? 'son époux' : p.sex === 'F' ? 'son épouse' : 'son conjoint')
-
-/** Case compacte d'un frère ou d'une sœur, dans la colonne de la personne centrale. */
-function SiblingBox({ p, half, onOpen }: { p: Person; half: boolean; onOpen: (id: string) => void }) {
-  return (
-    <div
-      className={`ped-box ped-sibling ped-${p.sex}`}
-      onClick={() => onOpen(p.id)}
-      role="button"
-      tabIndex={0}
-      onKeyDown={openOnKey}
-      title={`${fullName(p)} ${lifespan(p)}\n${p.sex === 'F' ? 'Sœur' : p.sex === 'M' ? 'Frère' : 'Frère ou sœur'}${half ? ' (demi)' : ''} — recentrer sur cette personne`}
-    >
-      <div className="ped-name">
-        <SexDot sex={p.sex} /> {p.given.split(' ')[0]} <b>{p.surname}</b>
-      </div>
-      <div className="ped-meta">
-        {half ? 'demi-' : ''}
-        {p.sex === 'F' ? 'sœur' : p.sex === 'M' ? 'frère' : 'fratrie'} · {lifespan(p) || '—'}
-      </div>
-    </div>
-  )
-}
 
 const short = (p: Person) => `${p.given.split(' ')[0]} ${p.surname}`.trim()
 
@@ -128,158 +108,6 @@ function viewsOf(db: Database, root: Person): PedView[] {
   return views
 }
 
-const ZOOM_MIN = 0.3
-const ZOOM_MAX = 2
-
-/**
- * Déplacement « comme dans un canevas » : glisser avec la souris pour se déplacer,
- * molette (ou les boutons) pour zoomer et dézoomer autour du pointeur.
- */
-export function useCanvas(resetKey: string, pref = 'pedZoom', zoomMax = ZOOM_MAX) {
-  const clampZoom = (z: number) => Math.min(zoomMax, Math.max(ZOOM_MIN, Math.round(z * 1000) / 1000))
-  const ref = useRef<HTMLDivElement>(null)
-  const [zoom, setZoomState] = useState(() => {
-    const z = Number(getPref(pref))
-    return z ? clampZoom(z) : 1
-  })
-  const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean; id: number } | null>(null)
-  const swallowClick = useRef(false)
-  // Point à garder immobile pendant un zoom (coordonnées dans la zone visible)
-  const anchor = useRef<{ x: number; y: number; from: number } | null>(null)
-
-  // Zoom courant lu par la molette : plusieurs crans arrivent avant le rendu suivant
-  const zoomNow = useRef(zoom)
-  const setZoom = (target: number, at?: { x: number; y: number }) => {
-    const el = ref.current
-    const z = clampZoom(target)
-    if (!el || z === zoomNow.current) return
-    // Si un zoom est déjà en attente de rendu, on garde son point de départ
-    anchor.current = { ...(at ?? { x: el.clientWidth / 2, y: el.clientHeight / 2 }), from: anchor.current?.from ?? zoomNow.current }
-    zoomNow.current = z
-    setZoomState(z)
-    setPref(pref, z === 1 ? null : String(z))
-  }
-  const step = (dir: 1 | -1, at?: { x: number; y: number }) => setZoom(zoomNow.current * (dir > 0 ? 1.2 : 1 / 1.2), at)
-
-  useLayoutEffect(() => {
-    const el = ref.current, a = anchor.current
-    if (!el || !a) return
-    const r = zoom / a.from
-    el.scrollLeft = (el.scrollLeft + a.x) * r - a.x
-    el.scrollTop = (el.scrollTop + a.y) * r - a.y
-    anchor.current = null
-  }, [zoom])
-
-  /** Ramène la personne centrale au milieu de la zone visible. */
-  const center = () => {
-    const el = ref.current
-    if (!el) return
-    // La roue est centrée ; l'arbre part de la gauche
-    el.scrollTo({ left: pref === 'pedZoom' ? 0 : (el.scrollWidth - el.clientWidth) / 2, top: (el.scrollHeight - el.clientHeight) / 2 })
-  }
-  useLayoutEffect(center, [resetKey])
-
-  // Le canevas occupe tout le bas de la fenêtre : la page elle-même n'a pas à défiler
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const fit = () => {
-      const pageBottom = parseFloat(getComputedStyle(document.body).paddingBottom) || 0
-      const h = Math.floor(window.innerHeight - el.getBoundingClientRect().top - window.scrollY - pageBottom - 16)
-      el.style.height = `${Math.max(320, h)}px`
-      // Côté du plus grand carré visible : la roue entière y tient au zoom 100 %
-      el.style.setProperty('--fit', `${Math.max(260, Math.min(el.clientWidth - 22, el.clientHeight - 34))}px`)
-    }
-    fit()
-    const ro = new ResizeObserver(fit)
-    ro.observe(document.body)
-    window.addEventListener('resize', fit)
-    return () => {
-      ro.disconnect()
-      window.removeEventListener('resize', fit)
-    }
-  }, [])
-
-  // Molette : zoom progressif autour du pointeur (écouteur non passif pour empêcher le défilement de la page)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault()
-      // deltaMode 1 = lignes (certaines souris), 0 = pixels ; pincement du pavé tactile = ctrlKey
-      const delta = e.deltaY * (e.deltaMode === 1 ? 33 : 1) * (e.ctrlKey ? 3 : 1)
-      const b = el.getBoundingClientRect()
-      setZoom(zoomNow.current * Math.exp(-delta * 0.0015), { x: e.clientX - b.left, y: e.clientY - b.top })
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  })
-
-  // Écran tactile : pincer à deux doigts pour zoomer (un doigt fait défiler, géré par le navigateur)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    let before = 0
-    const spread = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY)
-    const start = (e: TouchEvent) => {
-      before = e.touches.length === 2 ? spread(e) : 0
-    }
-    const move = (e: TouchEvent) => {
-      if (e.touches.length !== 2 || !before) return
-      e.preventDefault()
-      const now = spread(e), b = el.getBoundingClientRect()
-      setZoom(zoomNow.current * (now / before), {
-        x: (e.touches[0].clientX + e.touches[1].clientX) / 2 - b.left,
-        y: (e.touches[0].clientY + e.touches[1].clientY) / 2 - b.top,
-      })
-      before = now
-    }
-    el.addEventListener('touchstart', start, { passive: true })
-    el.addEventListener('touchmove', move, { passive: false })
-    return () => {
-      el.removeEventListener('touchstart', start)
-      el.removeEventListener('touchmove', move)
-    }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handlers = {
-    onPointerDown: (e: RPointerEvent<HTMLDivElement>) => {
-      if (e.pointerType !== 'mouse' || e.button !== 0 || (e.target as Element).closest('input, select, textarea')) return
-      const el = ref.current!
-      drag.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false, id: e.pointerId }
-    },
-    onPointerMove: (e: RPointerEvent<HTMLDivElement>) => {
-      const d = drag.current, el = ref.current
-      if (!d || !el) return
-      const dx = e.clientX - d.x, dy = e.clientY - d.y
-      if (!d.moved && Math.hypot(dx, dy) < 5) return
-      if (!d.moved) {
-        d.moved = true
-        el.setPointerCapture(d.id)
-        el.classList.add('dragging')
-      }
-      el.scrollLeft = d.left - dx
-      el.scrollTop = d.top - dy
-    },
-    onPointerUp: () => {
-      const d = drag.current
-      drag.current = null
-      if (!d?.moved) return
-      ref.current?.classList.remove('dragging')
-      // Le clic qui suit un glisser ne doit pas ouvrir la personne sous le pointeur
-      swallowClick.current = true
-      setTimeout(() => (swallowClick.current = false), 0)
-    },
-    onClickCapture: (e: React.MouseEvent) => {
-      if (!swallowClick.current) return
-      e.preventDefault()
-      e.stopPropagation()
-      swallowClick.current = false
-    },
-  }
-  return { ref, zoom, step, setZoom, center, handlers }
-}
-
 /** Ascendance d'une personne, dans la présentation choisie. */
 export function Pedigree({ id }: { id: string }) {
   const [mode, setMode] = useState<AncestryMode>(() => (getPref('pedMode') as AncestryMode | null) ?? 'arbre')
@@ -292,84 +120,82 @@ export function Pedigree({ id }: { id: string }) {
       }}
     />
   )
-  if (mode === 'roue') return <Wheel id={id} modes={modes} />
+  if (mode === 'roue') return <Wheel key={id} id={id} modes={modes} />
   if (mode === 'liste') return <AncestryList id={id} modes={modes} />
-  return <PedigreeTree id={id} modes={modes} />
+  return <PedigreeTree key={id} id={id} modes={modes} />
 }
 
-/** Arbre d'ascendance en éventail horizontal (numérotation Sosa-Stradonitz). */
+/** Arbre d'ascendance de gauche à droite (numérotation Sosa-Stradonitz), dans un canevas. */
 function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
   const db = useDb()
-  const [gens, setGens] = useState(() => Number(getPref('gens')) || 4)
+  const [wanted, setWanted] = useState(() => Number(getPref('gens')) || 5)
   const [viewKey, setViewKey] = useState('sang')
-  const [showChildren, setShowChildren] = useState(false)
+  const [chosen, setChosen] = useState<string>()
+  const [choosingChild, setChoosingChild] = useState(false)
   const [adding, setAdding] = useState<{ child: Person; relation: 'father' | 'mother' } | null>(null)
+  const canvas = useRef<CanvasHandle>(null)
   const root = db.persons.get(id)
-  const canvas = useCanvas(`${id}|${viewKey}`)
 
-  const views = root ? viewsOf(db, root) : []
+  const views = useMemo(() => (root ? viewsOf(db, root) : []), [db, root])
   const view = views.find((v) => v.key === viewKey) ?? views[0]
   const subject = view?.subject
   const spouse = view?.key.startsWith('conj:') ? subject : undefined
-  const tags = view?.tags ?? new Map<string, string>()
-  /** Recentrer l'arbre sur quelqu'un : on repart de ses parents de naissance. */
-  const goBlood = (personId: string) => go('arbre', personId)
+  const children = useMemo(() => (root ? unionsOf(db, root).flatMap((u) => u.children) : []), [db, root])
 
-  // sosa[n] : 1 = racine (la personne, ou son conjoint en mode belle-famille), 2n = père, 2n+1 = mère
-  const total = 2 ** gens
-  const sosa: (Person | undefined)[] = new Array(total)
-  sosa[1] = subject
-  for (let n = 1; subject && n < total / 2; n++) {
-    const p = sosa[n]
-    if (!p) continue
-    // Au premier rang, le couple de la vue choisie (mère et beau-père, parents adoptifs…)
-    const f = n === 1 ? view?.family : undefined
-    const { father, mother } = f
-      ? { father: f.husb ? db.persons.get(f.husb) : undefined, mother: f.wife ? db.persons.get(f.wife) : undefined }
-      : parentsOf(db, p)
-    sosa[2 * n] = father
-    sosa[2 * n + 1] = mother
+  const { layout, most, gens } = useMemo(() => {
+    if (!subject || !view) return { layout: undefined, most: 2, gens: 2 }
+    // Une génération de plus que les ancêtres connus : les cases pour ajouter les suivants.
+    // Dans une autre famille de parents, la profondeur se compte depuis ce couple.
+    const depth = (p?: Person) => (p ? depthOf(sosaNumbers(db, p)) : 0)
+    const f = view.family
+    const most = (f ? 1 + Math.max(depth(db.persons.get(f.husb ?? '')), depth(db.persons.get(f.wife ?? ''))) : depth(subject)) + 1
+    const gens = Math.max(2, Math.min(wanted, most))
+    // Fratrie dans l'ordre de la famille : les aînés au-dessus, les cadets en dessous, puis les demi-frères et sœurs.
+    // Dans une famille recomposée, la fratrie montrée est celle du nouveau couple.
+    const order = (f ?? parentsOf(db, subject).family)?.children ?? []
+    const at = order.indexOf(subject.id)
+    const persons = (ids: string[]) => ids.map((c) => db.persons.get(c)).filter((p): p is Person => !!p && p.id !== subject.id)
+    const above = view.via || at < 0 ? [] : persons(order.slice(0, at))
+    const below = view.via ? persons(order) : [...(at < 0 ? [] : persons(order.slice(at + 1))), ...(f ? [] : siblingsOf(db, subject).filter((s) => !order.includes(s.id)))]
+    const layout = layoutAscent(db, subject, { gens, family: f, above, below, children: spouse ? unionsOf(db, subject).flatMap((u) => u.children) : children })
+    return { layout, most, gens }
+  }, [db, subject, spouse, view, children, wanted])
+
+  const setGens = (g: number) => {
+    setWanted(g)
+    setPref('gens', String(g))
   }
-  const children = root ? unionsOf(db, root).flatMap((u) => u.children) : []
-
-  // Fratrie : ordre de la famille (trié par naissance) ; les aînés au-dessus, les cadets en dessous
-  // Dans une famille recomposée, la fratrie montrée est celle du nouveau couple (demi-frères et sœurs)
-  const family = view?.family ?? (subject ? parentsOf(db, subject).family : undefined)
-  const recomposed = !!view?.via
-  const order = family?.children ?? []
-  const idx = subject ? order.indexOf(subject.id) : -1
-  const full = new Set(recomposed ? [] : order)
-  const above = idx > 0 ? order.slice(0, idx).map((c) => db.persons.get(c)).filter((p): p is Person => !!p) : []
-  const below = (idx >= 0 ? order.slice(idx + 1) : []).map((c) => db.persons.get(c)).filter((p): p is Person => !!p)
-  // Demi-frères et sœurs (autre union d'un parent) : à la suite, en dessous
-  const half = recomposed
-    ? order.map((c) => db.persons.get(c)).filter((p): p is Person => !!p && p.id !== subject?.id)
-    : subject && !view?.family
-      ? siblingsOf(db, subject).filter((s) => !full.has(s.id))
-      : []
-  const belowAll = recomposed ? half : [...below, ...half]
-  const aboveAll = recomposed ? [] : above
 
   // Génération suivante : l'enfant d'où l'on vient, sinon l'enfant unique
   const remembered = root ? readDown()[root.id] : undefined
   const forward = children.find((c) => c.id === remembered) ?? (children.length === 1 ? children[0] : undefined)
-
   const goForward = () => {
-    if (forward) go('arbre', forward.id)
-    else if (children.length) setShowChildren(true)
+    if (forward) return go('arbre', forward.id)
+    const cells = layout?.cells.filter((c) => c.kind === 'child') ?? []
+    if (!cells.length) return
+    const first = cells[0], last = cells[cells.length - 1]
+    setChoosingChild(true)
+    canvas.current?.center({ ...first, h: last.y + last.h - first.y })
   }
   const sosa1 = sosaRoot(db)
   const atSosa1 = !!root && root.id === sosa1?.id
-  const rootSosa = root && sosa1 && !atSosa1 ? sosaNumbers(db, sosa1).get(root.id) : undefined
+  const rootSosa = useMemo(() => (root && sosa1 && !atSosa1 ? sosaNumbers(db, sosa1).get(root.id) : undefined), [db, root, sosa1, atSosa1])
   const goOrigin = () => {
     if (sosa1 && !atSosa1) go('arbre', sosa1.id)
   }
-  const goUp = () => {
-    const parent = sosa[2] ?? sosa[3]
-    if (subject && parent) {
-      rememberPath([[parent.id, subject.id]])
-      goBlood(parent.id)
-    }
+  const cellOf = (n: bigint) => layout?.cells.find((c) => c.kind === 'person' && c.sosa === n)
+  const parentCell = cellOf(2n) ?? cellOf(3n)
+
+  /** Recentre l'arbre sur cette case, en retenant le chemin pour redescendre. */
+  const recenter = (c: Cell) => {
+    const steps: [string, string][] = []
+    if (c.kind === 'person')
+      for (let n = c.sosa; n > 1n; n >>= 1n) {
+        const a = cellOf(n), child = cellOf(n >> 1n)
+        if (a && child) steps.push([a.p.id, child.p.id])
+      }
+    rememberPath(steps)
+    go('arbre', c.p.id)
   }
 
   // ↑ : monter au père (ou à la mère) ; ↓ : une génération en avant
@@ -379,7 +205,7 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
       if (e.target instanceof Element && e.target.closest('input, textarea, select')) return
       if (e.key === 'ArrowUp') {
         e.preventDefault()
-        goUp()
+        if (parentCell) recenter(parentCell)
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
         goForward()
@@ -392,165 +218,88 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
     return () => window.removeEventListener('keydown', on)
   })
 
-  useEffect(() => {
-    setShowChildren(false)
-    setViewKey('sang')
-  }, [id])
+  if (!root || !subject || !layout) return <Empty>Personne introuvable.</Empty>
 
-  if (!root) return <Empty>Personne introuvable.</Empty>
-
-  const rows = 2 ** (gens - 1)
-  const rowH = gens > 4 ? 34 : 56
-  // La colonne centrale doit pouvoir contenir la fratrie de part et d'autre de la personne
-  const siblingH = gens > 4 ? 40 : 48
-  const minHeight = (2 * Math.max(aboveAll.length, belowAll.length) + 1) * siblingH
-
-  const setG = (g: number) => {
-    setGens(g)
-    setPref('gens', String(g))
+  const cell = layout.cells.find((c) => c.key === chosen && c.kind !== 'unknown')
+  const tagOf = (c: Cell) => (c.kind === 'person' && c.gen === 1 ? view.tags?.get(c.p.id) : undefined)
+  const fullSiblings = view.via ? [] : (view.family ?? parentsOf(db, subject).family)?.children ?? []
+  const siblingWord = (p: Person) => `${fullSiblings.includes(p.id) ? '' : 'demi-'}${p.sex === 'F' ? 'sœur' : p.sex === 'M' ? 'frère' : 'fratrie'}`
+  const childWord = (p: Person) => (p.sex === 'F' ? 'fille' : p.sex === 'M' ? 'fils' : 'enfant')
+  const relationOf = (c: Cell) => {
+    const word = c.kind === 'child' ? childWord(c.p) : c.kind === 'sibling' ? siblingWord(c.p) : tagOf(c) ?? ancestorLabel(c.gen, c.p.sex)
+    return word[0].toUpperCase() + word.slice(1)
   }
+  const { father, mother } = cell ? parentsOf(db, cell.p) : { father: undefined, mother: undefined }
+  const first = cell?.first
 
-  /** Recentre sur l'ancêtre n en retenant le chemin pour redescendre. */
-  const climb = (n: number) => {
-    const steps: [string, string][] = []
-    for (let m = n; m > 1; m >>= 1) {
-      const a = sosa[m], c = sosa[m >> 1]
-      if (a && c) steps.push([a.id, c.id])
+  const draw = (c: Cell) => {
+    const at = { left: c.x, top: c.y, width: c.w, height: c.h }
+    if (c.kind === 'unknown') {
+      const isMother = c.sosa % 2n === 1n
+      // Dans une famille recomposée, le parent absent n'est pas un parent de naissance : simple mention
+      if (c.gen === 1 && view.family) return <div key={c.key} className="tc-pill" style={at}>{isMother ? 'Mère inconnue' : 'Père inconnu'}</div>
+      return (
+        <button key={c.key} type="button" className="tc-pill" style={at} title={`Ajouter ${isMother ? 'la mère' : 'le père'} de ${fullName(c.p)}`} onClick={() => setAdding({ child: c.p, relation: isMother ? 'mother' : 'father' })}>
+          + {isMother ? 'Mère' : 'Père'}
+        </button>
+      )
     }
-    rememberPath(steps)
-    goBlood(sosa[n]!.id)
-  }
-
-  const box = (p: Person, n: number, g: number) => {
-    const tag = n <= 3 ? tags.get(p.id) : undefined
-    return (
-      <div
-        className={`ped-box ped-${p.sex} ${n === 1 ? 'ped-root' : ''} ${tag ? 'ped-step' : ''} ${gens > 4 && g >= 4 ? 'compact' : ''}`}
-        onClick={() => (n === 1 ? go('fiche', p.id) : climb(n))}
-        role="button"
-        tabIndex={0}
-        onKeyDown={openOnKey}
-        title={`${fullName(p)} ${lifespan(p)}\n${n === 1 ? 'Clic : ouvrir sa fiche' : 'Clic : centrer l’arbre sur cette personne'}`}
-      >
-        <div className="ped-name">
-          <SexDot sex={p.sex} /> {p.given.split(' ')[0]} <b>{p.surname}</b>
-        </div>
-        <div className="ped-meta">
-          {tag ? <span className="ped-tag">{tag}</span> : <span className="sosa">{n}</span>} {lifespan(p)}
-          {p.birth?.place && g < 4 && <span className="ped-place"> · {splitPlace(p.birth.place).name}</span>}
-        </div>
-        {n > 1 && (
-          <a
-            className="ped-fiche"
-            href={href('fiche', p.id)}
-            onClick={(e) => e.stopPropagation()}
-            title={`Ouvrir la fiche de ${fullName(p)}`}
-            aria-label={`Fiche de ${fullName(p)}`}
-          >
-            Fiche
-          </a>
-        )}
-        {g === gens - 1 && p.famc.length > 0 && <span className="ped-more">▸</span>}
-      </div>
-    )
-  }
-
-  /** Sur un parent de naissance, accès direct à ses autres unions (« aussi avec Stéphane BOSQUIER »). */
-  const otherUnions = (p: Person, n: number) =>
-    view?.key === 'sang' && (n === 2 || n === 3)
-      ? views.filter((v) => v.via === p.id).map((v) => (
-          <button key={v.key} className="ped-union" onClick={() => setViewKey(v.key)} title={`Afficher l’arbre avec ${v.label.toLowerCase()}`}>
-            ♥ aussi avec {v.label.replace(/^(Sa mère|Son père) et /, '')} →
-          </button>
-        ))
-      : []
-
-  /** Parent manquant : la case vide permet de l'ajouter sans quitter l'arbre. */
-  const unknown = (of: Person, n: number) => {
-    const mother = n % 2 === 1
-    // Dans une famille recomposée, le parent absent n'est pas un parent de naissance : simple mention
-    if (n < 4 && view?.family) return <div className="ped-box ped-unknown">{mother ? 'Mère inconnue' : 'Père inconnu'}</div>
+    const small = c.kind !== 'person'
+    const life = lifespan(c.p)
+    const place = c.p.birth?.place && splitPlace(c.p.birth.place).name
+    const number = c.sosa.toLocaleString('fr-FR')
+    const classes = ['tc-card', small && 'small', c.key === '1' && 'root', c.first && 'again', c.key === chosen && 'on', c.kind === 'child' && choosingChild && 'pick', c.branch !== undefined && `branch-${c.branch}`]
     return (
       <button
+        key={c.key}
         type="button"
-        className="ped-box ped-unknown ped-add"
-        onClick={() => setAdding({ child: of, relation: mother ? 'mother' : 'father' })}
-        title={`Ajouter ${mother ? 'la mère' : 'le père'} de ${fullName(of)}`}
+        className={classes.filter(Boolean).join(' ')}
+        style={at}
+        aria-pressed={c.key === chosen}
+        title={`${fullName(c.p)} ${life}`}
+        onClick={() => setChosen(c.key)}
+        onDoubleClick={() => recenter(c)}
       >
-        + {mother ? 'Mère' : 'Père'}
+        {!small && <Disc p={c.p} />}
+        <span className="tc-text">
+          <span className="tc-name">
+            {small && <SexDot sex={c.p.sex} />} {c.p.given.split(' ')[0]} <b>{c.p.surname}</b>
+          </span>
+          <span className="tc-meta">{(small ? [c.kind === 'child' ? childWord(c.p) : siblingWord(c.p), life] : [life, place]).filter(Boolean).join(' · ') || '—'}</span>
+          {!small && <span className="tc-sosa">{tagOf(c) ?? (c.first ? `${number} · déjà au ${c.first.toLocaleString('fr-FR')}` : number)}</span>}
+        </span>
       </button>
     )
   }
 
   return (
-    <div className="pedigree-page">
+    <div className="pedigree-page wide">
       <div className="toolbar">
         <h1>
           {spouse ? 'Belle-famille de' : 'Ascendance de'} {root.given} <span className="surname">{root.surname}</span>
         </h1>
         {sosa1 && (atSosa1 || rootSosa !== undefined) && (
-          <span
-            className="muted small"
-            title={atSosa1 ? 'La numérotation Sosa part de cette personne' : `Numéro Sosa de ${fullName(root)} dans l’ascendance de ${fullName(sosa1)}`}
-          >
+          <span className="muted small" title={atSosa1 ? 'La numérotation Sosa part de cette personne' : `Numéro Sosa de ${fullName(root)} dans l’ascendance de ${fullName(sosa1)}`}>
             Sosa <span className="sosa">{atSosa1 ? '1' : rootSosa!.toLocaleString('fr-FR')}</span>
             {atSosa1 ? ' · racine de l’arbre' : ` de ${short(sosa1)}`}
           </span>
         )}
         {modes}
         <div className="seg">
-          <button onClick={goUp} disabled={!sosa[2] && !sosa[3]} title="Centrer l’arbre sur le parent (↑)">
-            ↑ Parent
-          </button>
+          <button onClick={() => parentCell && recenter(parentCell)} disabled={!parentCell} title="Centrer l’arbre sur le parent (↑)">↑ Parent</button>
           <button
             onClick={goForward}
             disabled={!children.length}
-            title={
-              forward
-                ? `Redescendre vers ${fullName(forward)} (↓)`
-                : children.length
-                  ? 'Choisir l’enfant vers lequel redescendre (↓)'
-                  : 'Aucun enfant connu'
-            }
+            title={forward ? `Redescendre vers ${fullName(forward)} (↓)` : children.length ? 'Choisir l’enfant vers lequel redescendre (↓)' : 'Aucun enfant connu'}
           >
             ↓ Enfant
           </button>
-          <button
-            onClick={goOrigin}
-            disabled={!sosa1 || atSosa1}
-            title={
-              sosa1 && !atSosa1
-                ? `Revenir au Sosa 1 : ${fullName(sosa1)}, racine de l’arbre (Début)`
-                : 'Vous êtes au Sosa 1 de l’arbre'
-            }
-          >
+          <button onClick={goOrigin} disabled={!sosa1 || atSosa1} title={sosa1 && !atSosa1 ? `Revenir au Sosa 1 : ${fullName(sosa1)}, racine de l’arbre (Début)` : 'Vous êtes au Sosa 1 de l’arbre'}>
             ⤓ Sosa 1
           </button>
         </div>
-        <div className="seg">
-          {[3, 4, 5, 6].map((g) => (
-            <button key={g} className={g === gens ? 'on' : ''} onClick={() => setG(g)}>
-              {g} gén.
-            </button>
-          ))}
-        </div>
-        <div className="seg" role="group" aria-label="Zoom">
-          <button onClick={() => canvas.step(-1)} disabled={canvas.zoom <= ZOOM_MIN} title="Dézoomer (molette)">
-            −
-          </button>
-          <button onClick={() => canvas.setZoom(1)} title="Taille normale">
-            {Math.round(canvas.zoom * 100)} %
-          </button>
-          <button onClick={() => canvas.step(1)} disabled={canvas.zoom >= ZOOM_MAX} title="Zoomer (molette)">
-            +
-          </button>
-          <button onClick={canvas.center} title="Revenir à la personne centrale">
-            ⌖
-          </button>
-        </div>
-        <a className="btn" href={href('fiche', root.id)}>
-          Voir la fiche
-        </a>
+        <GenSelect value={gens} most={most} onChange={setGens} />
+        <button className="btn" onClick={() => window.print()}>Imprimer</button>
       </div>
       {views.length > 1 && (
         <div className="ped-views" role="radiogroup" aria-label="Famille affichée dans l’arbre">
@@ -561,7 +310,10 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
               role="radio"
               aria-checked={v === view}
               className={`ped-view ${v === view ? 'on' : ''}`}
-              onClick={() => setViewKey(v.key)}
+              onClick={() => {
+                setViewKey(v.key)
+                setChosen(undefined)
+              }}
             >
               <b>{v.label}</b>
               <span>{v.detail}</span>
@@ -569,70 +321,72 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
           ))}
         </div>
       )}
-      <p className="muted small ped-help">
-        Glisser pour se déplacer · molette pour zoomer ou dézoomer · clic sur une personne : l’arbre se centre sur elle · <b>Fiche</b> : ouvrir sa fiche · <kbd>↑</kbd> <kbd>↓</kbd> monter ou
-        descendre d’une génération · <kbd>Début</kbd> revenir au Sosa 1
-      </p>
-
-      {children.length > 0 && (
-        <div className={`ped-children ${showChildren ? 'highlight' : ''}`}>
-          <span className="ped-children-title">↓ {showChildren ? 'Vers quel enfant redescendre ?' : 'Enfants'}</span>
-          {children.map((c) => (
-            <PersonChip key={c.id} p={c} view="arbre" />
-          ))}
-        </div>
-      )}
-      <div className="ped-canvas" ref={canvas.ref} {...canvas.handlers}>
-      <div
-        className="pedigree"
-        style={{
-          gridTemplateColumns: `repeat(${gens}, minmax(0, 1fr))`,
-          gridTemplateRows: `repeat(${rows}, minmax(${rowH}px, auto))`,
-          minHeight,
-          minWidth: gens * 190,
-          zoom: canvas.zoom,
+      <BranchLegend hint="clic : voir la personne · double clic : centrer l’arbre sur elle" />
+      <TreeCanvas
+        ref={canvas}
+        name={`arbre|${id}|${view.key}`}
+        label={`Ascendance de ${fullName(subject)}`}
+        bounds={layout.bounds}
+        focus={cellOf(1n)!}
+        anchor={0.25}
+        start={boundsOf(layout.cells.filter((c) => c.gen <= 1))}
+        onClear={() => {
+          setChosen(undefined)
+          setChoosingChild(false)
         }}
-      >
-        {Array.from({ length: total - 1 }, (_, k) => k + 1).map((n) => {
-          const g = Math.floor(Math.log2(n))
-          const i = n - 2 ** g
-          const span = 2 ** (gens - 1 - g)
-          const p = sosa[n]
-          const hasParents = g < gens - 1 && p // parents connus, ou cases pour les ajouter
-          return (
-            <div
-              key={n}
-              className={`ped-slot ${hasParents ? 'has-parents' : ''}`}
-              style={{ gridColumn: g + 1, gridRow: `${i * span + 1} / span ${span}` }}
+        map={layout.cells.map((c) => c.kind !== 'unknown' && <rect key={c.key} x={c.x} y={c.y} width={c.w} height={c.h} rx="10" className={c.key === '1' ? 'root' : c.branch !== undefined ? `branch-${c.branch}` : undefined} />)}
+        overlay={
+          cell && (
+            <AncestorPanel
+              p={cell.p}
+              relation={relationOf(cell)}
+              sosa={cell.kind === 'person' ? cell.sosa : undefined}
+              branch={cell.branch}
+              onClose={() => setChosen(undefined)}
+              onCenter={cell.p === root ? undefined : () => recenter(cell)}
+              onAdd={(relation) => setAdding({ child: cell.p, relation })}
+              father={father}
+              mother={mother}
             >
-              {n === 1 && p ? (
-                // Personne centrale au milieu exact de sa colonne, fratrie de part et d'autre
-                <div className="ped-rootcol">
-                  <div className="ped-sibs above">
-                    {aboveAll.map((s) => (
-                      <SiblingBox key={s.id} p={s} half={false} onOpen={goBlood} />
-                    ))}
-                  </div>
-                  {box(p, n, g)}
-                  <div className="ped-sibs below">
-                    {belowAll.map((s) => (
-                      <SiblingBox key={s.id} p={s} half={!full.has(s.id)} onOpen={goBlood} />
-                    ))}
-                  </div>
-                </div>
-              ) : p ? (
-                <div className="ped-stack">
-                  {box(p, n, g)}
-                  {otherUnions(p, n)}
-                </div>
-              ) : (
-                g > 0 && sosa[n >> 1] && unknown(sosa[n >> 1]!, n)
+              {first !== undefined && (
+                <p className="small muted">
+                  Présent par plusieurs lignées. Ses ancêtres sont dessinés une fois :{' '}
+                  <button
+                    className="linklike"
+                    onClick={() => {
+                      const to = cellOf(first)
+                      if (!to) return
+                      setChosen(to.key)
+                      canvas.current?.center(to)
+                    }}
+                  >
+                    aller au Sosa {first.toLocaleString('fr-FR')}
+                  </button>
+                </p>
               )}
-            </div>
+              {view.key === 'sang' && cell.kind === 'person' && cell.gen === 1 && views.filter((v) => v.via === cell.p.id).map((v) => (
+                <p key={v.key} className="small">
+                  <button className="linklike" onClick={() => (setViewKey(v.key), setChosen(undefined))}>
+                    ♥ Afficher l’arbre avec {v.label.replace(/^(Sa mère|Son père) et /, '')}
+                  </button>
+                </p>
+              ))}
+            </AncestorPanel>
           )
-        })}
-      </div>
-      </div>
+        }
+      >
+        {(near) => (
+          <>
+            <svg className="tc-lines" width="1" height="1" aria-hidden="true">
+              {layout.links.map((l) => <path key={l.key} d={l.d} className={l.branch !== undefined ? `branch-${l.branch}` : undefined} />)}
+            </svg>
+            {layout.cells.filter(near).map(draw)}
+            {layout.cells.filter((c) => c.more && near(c)).map((c) => (
+              <button key={`+${c.key}`} type="button" className="tc-more" style={{ left: c.x + c.w + 6, top: c.y + c.h / 2 - 12 }} onClick={() => setGens(gens + 1)} title="Afficher la génération suivante" aria-label="Afficher la génération suivante">›</button>
+            ))}
+          </>
+        )}
+      </TreeCanvas>
       {adding && <AddPersonDialog person={adding.child} relation={adding.relation} onClose={() => setAdding(null)} />}
     </div>
   )

@@ -15,6 +15,7 @@ import { Menu } from './components/Menu'
 import { Palette, type Command } from './components/Palette'
 import { Pedigree } from './components/Pedigree'
 import { PersonPage } from './components/PersonPage'
+import { ActDialog } from './components/ActDialog'
 import { Research, researchTab } from './components/Research'
 import { Sidebar } from './components/Sidebar'
 import { Stats } from './components/Stats'
@@ -93,6 +94,7 @@ export function App() {
   const [themeOpen, setThemeOpen] = useState(false)
   const [lastPerson, setLastPerson] = useState<string>()
   const [adding, setAdding] = useState(false)
+  const [entering, setEntering] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [exportChoice, setExportChoice] = useState<number | null>(null)
   const [publishing, setPublishing] = useState(false)
@@ -568,7 +570,7 @@ export function App() {
     case 'parente': page = <Kinship arg={route.arg} currentId={known} />; break
     case 'trajet': page = <MapView key={route.arg ?? ''} personId={route.arg} />; break
     case 'statistiques': page = <Stats arg={route.arg} />; break
-    case 'recherche': page = <Research key={tree?.id} treeId={tree?.id} tab={researchTab(route.arg)} />; break
+    case 'recherche': page = <Research key={tree?.id} treeId={tree?.id} tab={researchTab(route.arg)} about={route.arg?.split(':')[1]} />; break
     // « pistes » : ancienne adresse des prochains actes
     case 'verifier': page = route.arg === 'pistes' ? <Research key={tree?.id} treeId={tree?.id} tab="front" /> : <Checks key={tree?.id} treeId={tree?.id} />; break
     case 'arbres':
@@ -600,17 +602,20 @@ export function App() {
   const viewed = currentId ?? known
   const exportPublic = async () => {
     const ok = await askConfirm('Exporter sans les personnes vivantes', {
-      text: 'Pour donner l’arbre à quelqu’un : les personnes nées il y a moins de 100 ans sans décès connu, et celles que rien ne permet de dater, deviennent « Personne vivante », sans date, lieu, note ni source. Le journal de recherche est retiré. Relisez les notes des personnes décédées : elles peuvent encore citer des vivants.',
+      text: 'Pour donner l’arbre à quelqu’un : les personnes nées il y a moins de 100 ans sans décès connu, et celles que rien ne permet de dater, deviennent « Personne vivante », sans date, lieu, note ni source. Le journal de recherche et les énigmes sont retirés. Relisez les notes des personnes décédées : elles peuvent encore citer des vivants.',
       confirm: 'Exporter',
     })
     if (ok) editor.exportFile('public')
   }
   const commands: Command[] = [
     { label: 'Nouvelle personne', words: 'ajouter créer', icon: 'plus', run: () => setAdding(true) },
+    { label: 'Saisir un acte', words: 'naissance mariage décès baptême témoins parrain image', icon: 'edit', run: () => setEntering(true) },
     { label: 'Lien de parenté', words: 'cousin relation', icon: 'link', run: () => go('parente', kinshipArg(undefined, viewed)) },
     { label: 'Vérifier l’arbre', words: 'verifier incohérences erreurs doublons', icon: 'check', run: () => go('verifier') },
     { label: 'Prochains actes à trouver', words: 'pistes recherche archives ancêtres parents', icon: 'search', run: () => go('recherche') },
     { label: 'Actes manquants', words: 'archives naissance mariage décès sources', icon: 'search', run: () => go('recherche', 'actes') },
+    { label: 'Sites d’archives en ligne', words: 'départementales actes à chercher commune', icon: 'search', run: () => go('recherche', 'sites') },
+    { label: 'Énigmes', words: 'hypothèses indices question', icon: 'help', run: () => go('recherche', 'enigmes') },
     { label: 'Lacunes', words: 'informations manquantes compléter tableau csv', icon: 'list', run: () => go('recherche', 'lacunes') },
     { label: 'Journal de recherche', words: 'registres lus archives', icon: 'edit', run: () => go('recherche', 'journal') },
     { label: 'Statistiques', words: 'âges prénoms familles distances mois', icon: 'list', run: () => go('statistiques') },
@@ -807,6 +812,7 @@ export function App() {
         )}
         {newTreeOpen && <NewTreeDialog onCreate={newTree} onClose={() => setNewTreeOpen(false)} />}
         {historyOpen && <HistoryDialog treeId={tree?.id} onClose={() => setHistoryOpen(false)} />}
+        {entering && <ActDialog start={{ personId: currentId }} onClose={() => setEntering(false)} onSaved={(id) => go('fiche', id)} />}
         {adding && <AddPersonDialog relation="none" onClose={() => setAdding(false)} />}
         {exportChoice !== null && (
           <Modal title="Exporter l’arbre" onClose={() => setExportChoice(null)}>
