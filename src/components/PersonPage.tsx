@@ -5,6 +5,7 @@ import { serialize, type GNode } from '../gedcom/parse'
 import { yearLabel } from '../gedcom/dates'
 import { careerOf, sameAsAncestor } from '../gedcom/occupations'
 import { bloodLinks } from '../gedcom/kinship'
+import { birthPeriod, deathPeriod, lifeStatus, marriagePeriod, periodText, usefulPeriod, type Period } from '../gedcom/period'
 import { setSosaRoot, sosaNumbers, sosaRoot, sosaRootIsDeclared } from '../gedcom/sosa'
 import { useEditor } from '../editor'
 import { FavoriteStar } from '../favorites'
@@ -13,6 +14,7 @@ import { Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common
 import { Citations } from './Citations'
 import { Icon } from './Icon'
 import { kinshipArg } from './Kinship'
+import { MergeDialog } from './MergeDialog'
 import { MediaDialog, MediaThumb, MediaViewer, Portrait } from './MediaUI'
 import { AddPersonDialog, CitationsDialog, confirmDeletePerson, EventDialog, IdentityDialog, NotesDialog, type Relation } from './EditDialogs'
 
@@ -28,6 +30,7 @@ type Dialog =
   | { type: 'identity' }
   | { type: 'event'; owner: GNode; kind: 'INDI' | 'FAM'; event?: GEvent; defaultTag?: string }
   | { type: 'notes' }
+  | { type: 'merge' }
   | { type: 'citations' }
   | { type: 'add'; relation: Relation; familyId?: string }
   | { type: 'media'; media?: Media; files?: File[]; owner?: GNode }
@@ -126,6 +129,15 @@ export function PersonPage({ id }: { id: string }) {
       timeline,
       gallery,
     }
+  }, [db, p])
+
+  // Ce que les dates de la famille disent d'une naissance, d'un mariage ou d'un décès manquant ou imprécis
+  const periods = useMemo(() => {
+    if (!p) return []
+    const out: [string, Period | undefined, string][] = [['Naissance', usefulPeriod(p.birth, birthPeriod(db, p)), 'naissance']]
+    for (const u of unionsOf(db, p)) if (u.spouse) out.push([`Mariage avec ${fullName(u.spouse)}`, usefulPeriod(u.family.marriage, marriagePeriod(db, u.family)), u.family.id])
+    if (lifeStatus(db, p) !== 'vivant') out.push(['Décès', usefulPeriod(p.death, deathPeriod(db, p)), 'deces'])
+    return out.filter((x): x is [string, Period, string] => !!x[1])
   }, [db, p])
 
   // Lien avec le Sosa 1 de l'arbre, affiché sous le nom
@@ -240,6 +252,14 @@ export function PersonPage({ id }: { id: string }) {
               ☆ Définir comme Sosa 1
             </button>
           )}
+          {p.events.some((e) => e.place) && (
+            <a className="btn" href={href('trajet', p.id)} title="Ses étapes sur la carte">
+              Parcours
+            </a>
+          )}
+          <button type="button" className="btn" onClick={() => setDialog({ type: 'merge' })} title="Une autre fiche désigne la même personne">
+            Fusionner…
+          </button>
           <button type="button" className="btn" onClick={() => confirmDeletePerson(editor, p, relative?.id)} title="Supprimer cette personne" aria-label="Supprimer cette personne">
             <Icon name="trash" size={16} />
           </button>
@@ -498,6 +518,36 @@ export function PersonPage({ id }: { id: string }) {
           )}
         </section>
 
+        {periods.length > 0 && (
+          <section className="card">
+            <h2>Périodes probables</h2>
+            <p className="muted small">Déduites des dates de la famille : où chercher les actes manquants.</p>
+            <dl className="periods">
+              {periods.map(([label, period, key]) => (
+                <div key={key}>
+                  <dt>
+                    {label} : <b>{periodText(period)}</b>
+                  </dt>
+                  {[period.from, period.to].map(
+                    (c, i) =>
+                      c && (
+                        <dd key={i} className="muted small">
+                          {c.text}
+                          {c.person && (
+                            <>
+                              {' '}
+                              (<PersonLink p={c.person} />)
+                            </>
+                          )}
+                        </dd>
+                      ),
+                  )}
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+
         <section className="card">
           <div className="card-head">
             <h2>Notes</h2>
@@ -573,6 +623,7 @@ export function PersonPage({ id }: { id: string }) {
       {dialog?.type === 'event' && <EventDialog owner={dialog.owner} kind={dialog.kind} event={dialog.event} defaultTag={dialog.defaultTag} onClose={close} />}
       {dialog?.type === 'notes' && <NotesDialog owner={p.node} notes={p.notes} onClose={close} />}
       {dialog?.type === 'citations' && <CitationsDialog owner={p.node} citations={p.citations} onClose={close} />}
+      {dialog?.type === 'merge' && <MergeDialog a={p} onClose={close} open />}
       {dialog?.type === 'add' && <AddPersonDialog person={p} relation={dialog.relation} familyId={dialog.familyId} onClose={close} />}
     </article>
   )

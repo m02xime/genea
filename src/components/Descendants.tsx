@@ -15,10 +15,12 @@ function countDescendants(db: ReturnType<typeof useDb>, p: Person, seen = new Se
   return n
 }
 
-function Node({ p, depth, openDepth, path }: { p: Person; depth: number; openDepth: number; path: Set<string> }) {
+/** `number` : numéro d'Aboville (1.2.3 = 3e enfant du 2e enfant du 1er enfant), tous mariages confondus. */
+function Node({ p, depth, openDepth, path, number = '' }: { p: Person; depth: number; openDepth: number; path: Set<string>; number?: string }) {
   const db = useDb()
   const unions = unionsOf(db, p)
   const hasChildren = unions.some((u) => u.children.length)
+  const order = unions.flatMap((u) => u.children)
   const [open, setOpen] = useState(depth < openDepth)
 
   return (
@@ -31,7 +33,9 @@ function Node({ p, depth, openDepth, path }: { p: Person; depth: number; openDep
         ) : (
           <span className="toggle-spacer" />
         )}
-        <span className="gen-badge">G{depth + 1}</span>
+        <span className="gen-badge" title={`Génération ${depth + 1}${number ? `, numéro d’Aboville ${number}` : ''}`}>
+          {number || 'G1'}
+        </span>
         <PersonChip p={p} view="descendance" />
         {unions.map((u) => u.spouse && (
           <span className="desc-spouse" key={u.family.id}>
@@ -44,7 +48,7 @@ function Node({ p, depth, openDepth, path }: { p: Person; depth: number; openDep
           {unions.map((u) =>
             u.children.map((c) =>
               path.has(c.id) ? null : (
-                <Node key={u.family.id + c.id} p={c} depth={depth + 1} openDepth={openDepth} path={new Set([...path, c.id])} />
+                <Node key={u.family.id + c.id} p={c} depth={depth + 1} openDepth={openDepth} path={new Set([...path, c.id])} number={`${number ? `${number}.` : ''}${order.indexOf(c) + 1}`} />
               ),
             ),
           )}

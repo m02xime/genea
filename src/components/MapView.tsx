@@ -1,12 +1,13 @@
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { fullName, splitPlace, type GEvent, type LatLon } from '../gedcom/model'
-import { lineageMembers, sosaRoot, type Lineage } from '../gedcom/sosa'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { splitPlace, type GEvent, type LatLon } from '../gedcom/model'
+import { lineageMembers } from '../gedcom/sosa'
 import { geocodePlaces, loadGeoCache, type GeoCache, type GeoProgress } from '../geo'
 import { href } from '../router'
-import { getPref, setPref } from '../storage'
 import { useDb } from './common'
+import { LineageSeg, useLineage } from './Lineage'
+import { AncestorMoves, PersonRoute } from './Moves'
 
 type Kind = 'all' | 'birth' | 'marriage' | 'death'
 
@@ -21,14 +22,6 @@ const TAGS: Record<Exclude<Kind, 'all'>, string[]> = {
   marriage: ['MARR', 'MARC', 'MARB', 'ENGA'],
   death: ['DEAT', 'BURI', 'CREM'],
 }
-
-const LINEAGES: [Lineage, string, string][] = [
-  ['all', 'Tout l’arbre', 'Tous les lieux de l’arbre'],
-  ['direct', 'Ascendants directs', 'Le Sosa 1 et ses ascendants directs'],
-  ['paternal', 'Côté paternel', 'Le Sosa 1, son père et les ascendants de son père'],
-  ['maternal', 'Côté maternel', 'Le Sosa 1, sa mère et les ascendants de sa mère'],
-]
-const isLineage = (v: string | null): v is Lineage => LINEAGES.some(([l]) => l === v)
 
 // « naissance » → « naissances », « décès » reste invariable
 const plural = (word: string, n: number) => (n > 1 ? word.replace(/^(\S+?)(?<![sxz])(\s|$)/, '$1s$2') : word)
@@ -63,15 +56,17 @@ interface Point {
   maxYear?: number
 }
 
-/** Carte du monde des lieux cités dans l'arbre. */
-export function MapView({ focus }: { focus?: string }) {
+/** Carte du monde des lieux cités dans l'arbre ; avec `personId`, le parcours de cette personne. */
+export function MapView({ focus, personId }: { focus?: string; personId?: string }) {
   const db = useDb()
   const dark = useDarkMode()
   const [kind, setKind] = useState<Kind>('all')
-  const [lineage, setLineageState] = useState<Lineage>(() => {
-    const v = getPref('mapLineage')
-    return isLineage(v) ? v : 'all'
-  })
+  const [lineage, setLineageState] = useLineage('mapLineage')
+  const person = personId ? db.persons.get(personId) : undefined
+  const [moving, setMoving] = useState(false)
+  /** la carte montre des trajets : les points des lieux sont retirés */
+  const routes = moving || !!person
+  const [ready, setReady] = useState<L.Map | null>(null)
   const [cache, setCache] = useState<GeoCache>(loadGeoCache)
   const [progress, setProgress] = useState<GeoProgress | null>(null)
   const abort = useRef<AbortController>()
@@ -81,7 +76,6 @@ export function MapView({ focus }: { focus?: string }) {
   const layer = useRef<L.LayerGroup>()
   const fitted = useRef(false)
 
-  const sosa1 = sosaRoot(db)
   // Événements retenus par le filtre de lignée : ceux des personnes de la lignée, et ceux
   // (mariages…) des couples dont un enfant est de la lignée, c'est-à-dire des couples d'ancêtres
   const kept = useMemo(() => {
@@ -119,6 +113,13 @@ export function MapView({ focus }: { focus?: string }) {
     return list
   }, [db, kind, cache, kept])
 
+  const coords = useCallback(
+    (place: string | undefined) => {
+      const key = place && splitPlace(place).full
+      return key ? db.placeCoords.get(key) ?? cache[key] ?? undefined : undefined
+    },
+    [db, cache],
+  )
   const located = useMemo(() => points.filter((p) => p.coords), [points])
   const busy = progress !== null
   // Lieux jamais cherchés (tous types d'événements confondus, pour ne pas relancer à chaque filtre)
@@ -134,8 +135,10 @@ export function MapView({ focus }: { focus?: string }) {
     const m = L.map(el.current, { worldCopyJump: true, zoomSnap: 0.5 }).setView([46.6, 2.5], 5)
     layer.current = L.layerGroup().addTo(m)
     map.current = m
+    setReady(m)
     fitted.current = false
     return () => {
+      setReady(null)
       m.remove()
       map.current = undefined
     }
@@ -157,6 +160,10 @@ export function MapView({ focus }: { focus?: string }) {
     const m = map.current, g = layer.current
     if (!m || !g) return
     g.clearLayers()
+    if (routes) {
+      fitted.current = false
+      return
+    }
     const color = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#2f6f5e'
     let focused: L.CircleMarker | undefined
     for (const p of located) {
@@ -187,7 +194,7 @@ export function MapView({ focus }: { focus?: string }) {
         focused.openPopup()
       } else m.fitBounds(L.latLngBounds(located.map((p) => p.coords!)), { padding: [30, 30], maxZoom: 10 })
     }
-  }, [located, focus, busy])
+  }, [located, focus, busy, routes])
 
   useEffect(() => () => abort.current?.abort(), [])
 
@@ -204,9 +211,8 @@ export function MapView({ focus }: { focus?: string }) {
     if (located.length) map.current?.fitBounds(L.latLngBounds(located.map((p) => p.coords!)), { padding: [30, 30], maxZoom: 10 })
   }
   // Changer de lignée recadre la carte sur les lieux qui restent
-  const setLineage = (l: Lineage) => {
+  const setLineage = (l: typeof lineage) => {
     setLineageState(l)
-    setPref('mapLineage', l === 'all' ? null : l)
     fitted.current = false
   }
   const stop = () => {
@@ -217,7 +223,23 @@ export function MapView({ focus }: { focus?: string }) {
   return (
     <div className="map-page">
       <div className="toolbar">
-        <h1>Carte des lieux</h1>
+        <h1>{person ? 'Parcours sur la carte' : 'Carte des lieux'}</h1>
+        {person ? (
+          <a className="btn" href={href('carte')}>
+            Tous les lieux
+          </a>
+        ) : (
+          <div className="seg" role="group" aria-label="Affichage">
+            <button className={moving ? '' : 'on'} aria-pressed={!moving} onClick={() => setMoving(false)}>
+              Lieux
+            </button>
+            <button className={moving ? 'on' : ''} aria-pressed={moving} onClick={() => setMoving(true)} title="Des ancêtres les plus lointains jusqu’au Sosa 1, de naissance en naissance">
+              Déplacements des ancêtres
+            </button>
+          </div>
+        )}
+        {!routes && (
+          <>
         <div className="seg">
           {KINDS.map(([k, label]) => (
             <button key={k} className={k === kind ? 'on' : ''} onClick={() => setKind(k)}>
@@ -225,24 +247,12 @@ export function MapView({ focus }: { focus?: string }) {
             </button>
           ))}
         </div>
-        <div className="seg" role="radiogroup" aria-label="Personnes dont les lieux sont affichés">
-          {LINEAGES.map(([l, label, detail]) => (
-            <button
-              key={l}
-              role="radio"
-              aria-checked={l === lineage}
-              className={l === lineage ? 'on' : ''}
-              onClick={() => setLineage(l)}
-              disabled={l !== 'all' && !sosa1}
-              title={l === 'all' || !sosa1 ? detail : `${detail} (Sosa 1 : ${fullName(sosa1)})`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <LineageSeg value={lineage} onChange={setLineage} label="Personnes dont les lieux sont affichés" />
         <button className="btn" onClick={fitAll} disabled={!located.length} title="Ajuster le zoom pour voir tous les lieux affichés sur la carte">
           ⤢ Recadrer
         </button>
+          </>
+        )}
         <a className="btn" href={href('lieux')}>
           Liste des lieux
         </a>
@@ -276,10 +286,12 @@ export function MapView({ focus }: { focus?: string }) {
         )
       )}
 
+      {ready && person && <PersonRoute map={ready} coords={coords} person={person} />}
+      {ready && moving && !person && <AncestorMoves map={ready} coords={coords} dark={dark} />}
       <div className={`map ${dark ? 'map-dark' : ''}`} ref={el} />
 
       <p className="muted small">
-        {located.length} lieu{located.length > 1 ? 'x' : ''} sur la carte
+        {!routes && `${located.length} lieu${located.length > 1 ? 'x' : ''} sur la carte`}
         {notFound.length > 0 && (
           <>
             {' · '}

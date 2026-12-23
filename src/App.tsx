@@ -9,12 +9,16 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { Modal } from './components/forms'
 import { Icon } from './components/Icon'
 import { Places, Sources, Surnames } from './components/Indexes'
+import { HistoryDialog } from './components/HistoryDialog'
 import { Kinship, kinshipArg } from './components/Kinship'
 import { Menu } from './components/Menu'
 import { Palette, type Command } from './components/Palette'
 import { Pedigree } from './components/Pedigree'
 import { PersonPage } from './components/PersonPage'
+import { Research, researchTab } from './components/Research'
 import { Sidebar } from './components/Sidebar'
+import { Stats } from './components/Stats'
+import { openAncestry } from './components/Wheel'
 import { Welcome } from './components/Welcome'
 import { ThemeDialog } from './components/ThemeDialog'
 import { Occupations } from './components/Occupations'
@@ -59,7 +63,9 @@ const TABS: [string, string][] = [
   ['lieux', 'Lieux'],
   ['metiers', 'Métiers'],
   ['carte', 'Carte'],
+  ['statistiques', 'Statistiques'],
   ['sources', 'Sources'],
+  ['recherche', 'Recherche'],
   ['verifier', 'Vérifier'],
 ]
 
@@ -86,6 +92,7 @@ export function App() {
   const [themeOpen, setThemeOpen] = useState(false)
   const [lastPerson, setLastPerson] = useState<string>()
   const [adding, setAdding] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [exportChoice, setExportChoice] = useState<number | null>(null)
   const [publishing, setPublishing] = useState(false)
   const [conflictOpen, setConflictOpen] = useState(false)
@@ -386,6 +393,8 @@ export function App() {
 
   // Mémorise la dernière personne consultée
   const known = lastPerson && db?.persons.has(lastPerson) ? lastPerson : undefined
+  /** Onglet de la page : le parcours d'une personne est une vue de la carte. */
+  const tab = route.view === 'trajet' ? 'carte' : route.view
   const currentId = PERSON_VIEWS.includes(route.view) ? route.arg ?? known ?? (db ? sosaRoot(db)?.id : undefined) : undefined
   useEffect(() => {
     if (db && tree && route.arg && PERSON_VIEWS.includes(route.view) && db.persons.has(route.arg)) {
@@ -409,7 +418,7 @@ export function App() {
 
   useEffect(() => {
     const p = currentId && db?.persons.get(currentId)
-    const page = db && route.view !== 'accueil' && TABS.find(([v]) => v === route.view)?.[1]
+    const page = db && route.view !== 'accueil' && TABS.find(([v]) => v === tab)?.[1]
     document.title = p ? `${p.given} ${p.surname} — Généa` : page ? `${page} — Généa` : 'Généa — explorateur GEDCOM'
   }, [db, currentId, route.view])
 
@@ -556,7 +565,11 @@ export function App() {
     case 'carte': page = <MapView key={route.arg ?? ''} focus={route.arg} />; break
     case 'sources': page = <Sources id={route.arg} />; break
     case 'parente': page = <Kinship arg={route.arg} currentId={known} />; break
-    case 'verifier': page = <Checks key={tree?.id} treeId={tree?.id} tab={route.arg === 'pistes' ? 'leads' : 'issues'} />; break
+    case 'trajet': page = <MapView key={route.arg ?? ''} personId={route.arg} />; break
+    case 'statistiques': page = <Stats arg={route.arg} />; break
+    case 'recherche': page = <Research key={tree?.id} treeId={tree?.id} tab={researchTab(route.arg)} />; break
+    // « pistes » : ancienne adresse des prochains actes
+    case 'verifier': page = route.arg === 'pistes' ? <Research key={tree?.id} treeId={tree?.id} tab="front" /> : <Checks key={tree?.id} treeId={tree?.id} />; break
     case 'arbres':
       page = (
         <div className="index-page">
@@ -584,11 +597,26 @@ export function App() {
   // laisse le menu ou la palette se refermer avant l'aperçu
   const print = () => setTimeout(() => window.print(), 80)
   const viewed = currentId ?? known
+  const exportPublic = async () => {
+    const ok = await askConfirm('Exporter sans les personnes vivantes', {
+      text: 'Pour donner l’arbre à quelqu’un : les personnes nées il y a moins de 100 ans sans décès connu, et celles que rien ne permet de dater, deviennent « Personne vivante », sans date, lieu, note ni source. Le journal de recherche est retiré. Relisez les notes des personnes décédées : elles peuvent encore citer des vivants.',
+      confirm: 'Exporter',
+    })
+    if (ok) editor.exportFile('public')
+  }
   const commands: Command[] = [
     { label: 'Nouvelle personne', words: 'ajouter créer', icon: 'plus', run: () => setAdding(true) },
     { label: 'Lien de parenté', words: 'cousin relation', icon: 'link', run: () => go('parente', kinshipArg(undefined, viewed)) },
     { label: 'Vérifier l’arbre', words: 'verifier incohérences erreurs doublons', icon: 'check', run: () => go('verifier') },
-    { label: 'Pistes de recherche', words: 'manquants compléter ascendants', icon: 'check', run: () => go('verifier', 'pistes') },
+    { label: 'Prochains actes à trouver', words: 'pistes recherche archives ancêtres parents', icon: 'search', run: () => go('recherche') },
+    { label: 'Actes manquants', words: 'archives naissance mariage décès sources', icon: 'search', run: () => go('recherche', 'actes') },
+    { label: 'Lacunes', words: 'informations manquantes compléter tableau csv', icon: 'list', run: () => go('recherche', 'lacunes') },
+    { label: 'Journal de recherche', words: 'registres lus archives', icon: 'edit', run: () => go('recherche', 'journal') },
+    { label: 'Statistiques', words: 'âges prénoms familles distances mois', icon: 'list', run: () => go('statistiques') },
+    { label: 'Roue d’ascendance', words: 'éventail cercle ancêtres', icon: 'up', run: () => openAncestry('roue', viewed) },
+    { label: 'Liste d’ascendance', words: 'sosa imprimer ancêtres', icon: 'list', run: () => openAncestry('liste', viewed) },
+    { label: 'Historique', words: 'versions restaurer annuler', icon: 'undo', run: () => setHistoryOpen(true) },
+    { label: 'Exporter sans les personnes vivantes', words: 'partager vie privée gedcom', icon: 'download', run: exportPublic },
     { label: 'Exporter l’arbre', words: 'télécharger sauvegarder gedcom zip', icon: 'download', run: startExport },
     { label: 'Mettre à jour depuis un fichier', words: 'importer gedcom', icon: 'redo', run: () => setReimport({}) },
     { label: 'Imprimer la page', words: 'pdf', icon: 'print', run: print },
@@ -646,8 +674,8 @@ export function App() {
             {TABS.map(([v, label]) => (
               <a
                 key={v}
-                className={route.view === v ? 'on' : ''}
-                aria-current={route.view === v ? 'page' : undefined}
+                className={tab === v ? 'on' : ''}
+                aria-current={tab === v ? 'page' : undefined}
                 href={PERSON_VIEWS.includes(v) && currentId ? href(v, currentId) : href(v)}
               >
                 {label}
@@ -691,6 +719,8 @@ export function App() {
             <button onClick={startExport}>
               Exporter…{editor.dirty && <span className="muted small"> modifications non exportées</span>}
             </button>
+            <button onClick={exportPublic}>Exporter sans les vivants…</button>
+            <button onClick={() => setHistoryOpen(true)}>Historique…</button>
             {/* Un arbre doit d'abord être enregistré en ligne pour être partagé */}
             {user && <button onClick={openShare}>Partager…</button>}
             {/* Sur téléphone, le bouton de la barre du haut laisse sa place au nom de l'arbre */}
@@ -769,6 +799,7 @@ export function App() {
           />
         )}
         {newTreeOpen && <NewTreeDialog onCreate={newTree} onClose={() => setNewTreeOpen(false)} />}
+        {historyOpen && <HistoryDialog treeId={tree?.id} onClose={() => setHistoryOpen(false)} />}
         {adding && <AddPersonDialog relation="none" onClose={() => setAdding(false)} />}
         {exportChoice !== null && (
           <Modal title="Exporter l’arbre" onClose={() => setExportChoice(null)}>

@@ -4,11 +4,12 @@
 import { strToU8, zipSync, type Zippable } from 'fflate'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { prepareExport } from './gedcom/edit'
+import { withoutLiving } from './gedcom/privacy'
 import { buildDatabase, parseGedcom, type Database } from './gedcom/model'
 import { serializeAll } from './gedcom/parse'
 import { mediaBlob } from './media'
 import { mediaFilesOf } from './cloud/sync'
-import { saveTreeText, setPref } from './storage'
+import { addVersion, saveTreeText, setPref } from './storage'
 
 const MAX_HISTORY = 50
 
@@ -20,8 +21,8 @@ export interface Toast {
 }
 
 export interface Editor {
-  /** Exécute une modification ; renvoie le résultat de fn, ou undefined en cas d'erreur. */
-  apply: <T>(label: string, fn: (db: Database) => T) => T | undefined
+  /** Exécute une modification ; renvoie le résultat de fn, ou undefined en cas d'erreur. `replaces` : tout l'arbre est remplacé. */
+  apply: <T>(label: string, fn: (db: Database) => T, replaces?: boolean) => T | undefined
   undo: () => void
   redo: () => void
   canUndo: boolean
@@ -29,7 +30,12 @@ export interface Editor {
   dirty: boolean
   /** Nombre de médias stockés localement et référencés par l'arbre (décide du choix .ged / .zip). */
   countLocalMedia: () => Promise<number>
-  exportFile: (kind?: 'ged' | 'zip') => Promise<void>
+  /** « public » : fichier .ged sans les personnes vivantes, à donner. */
+  exportFile: (kind?: 'ged' | 'zip' | 'public') => Promise<void>
+  /** Modifications de cette session, de la plus récente à la plus ancienne. */
+  history: string[]
+  /** Annule les `n` dernières modifications d'un coup. */
+  undoMany: (n: number) => void
   toast: (text: string, opts?: { error?: boolean; undoable?: boolean }) => void
 }
 
@@ -63,6 +69,8 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
   /** modification pas encore écrite dans le navigateur, avec l'arbre auquel elle appartient */
   const unsaved = useRef<{ id: string; db: Database } | null>(null)
   const toastId = useRef(0)
+  /** arbre dont l'état de départ a déjà été gardé pendant cette session */
+  const versioned = useRef<string | null>(null)
 
   const toast = useCallback((text: string, opts: { error?: boolean; undoable?: boolean } = {}) => {
     const id = ++toastId.current
@@ -122,16 +130,23 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
   )
 
   const apply = useCallback(
-    <T,>(label: string, fn: (db: Database) => T): T | undefined => {
+    <T,>(label: string, fn: (db: Database) => T, replaces = false): T | undefined => {
       const current = dbRef.current
       if (!current) return undefined
       const before = serializeAll(current.roots)
+      const personsBefore = current.persons.size
       try {
         const result = fn(current)
         const next = buildDatabase(current.roots)
         undoStack.current = [...undoStack.current.slice(-MAX_HISTORY + 1), { label, text: before }]
         redoStack.current = []
         dbRef.current = next
+        // Une version par session, prise avant la première modification, et une avant tout remplacement de l'arbre
+        const id = treeRef.current
+        if (id && (versioned.current !== id || replaces)) {
+          versioned.current = id
+          addVersion(id, label, before, personsBefore).catch(() => undefined)
+        }
         commit(next)
         toast(label, { undoable: true })
         return result
@@ -163,6 +178,26 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
   const undo = useCallback(() => travel(undoStack, redoStack, 'Annulé'), [travel])
   const redo = useCallback(() => travel(redoStack, undoStack, 'Rétabli'), [travel])
 
+  const undoMany = useCallback(
+    (n: number) => {
+      const current = dbRef.current
+      const count = Math.min(n, undoStack.current.length)
+      if (!current || !count) return
+      // Chaque étape passe dans « rétablir », comme si on avait annulé une à une
+      let text = serializeAll(current.roots)
+      for (let i = 0; i < count; i++) {
+        const snap = undoStack.current.pop()!
+        redoStack.current.push({ label: snap.label, text })
+        text = snap.text
+      }
+      const next = parseGedcom(text)
+      dbRef.current = next
+      commit(next)
+      toast(`${count} modification${count > 1 ? 's' : ''} annulée${count > 1 ? 's' : ''}`)
+    },
+    [commit, toast],
+  )
+
   const localMedia = useCallback(async () => {
     const current = dbRef.current
     if (!current) return []
@@ -177,11 +212,12 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
   const countLocalMedia = useCallback(async () => (await localMedia()).length, [localMedia])
 
   const exportFile = useCallback(
-    async (kind: 'ged' | 'zip' = 'ged') => {
+    async (kind: 'ged' | 'zip' | 'public' = 'ged') => {
       const current = dbRef.current
       if (!current) return
       const base = fileName.replace(/\.(ged|gedcom|zip|gdz)$/i, '') || 'arbre'
-      const text = serializeAll(prepareExport(current.roots))
+      const copy = kind === 'public' ? withoutLiving(current) : undefined
+      const text = serializeAll(prepareExport(copy?.roots ?? current.roots))
       let blob: Blob
       let name: string
       let message = 'Fichier .ged exporté'
@@ -199,15 +235,19 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
         message = `Archive exportée : arbre + ${files.length} média${files.length > 1 ? 's' : ''}`
       } else {
         blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
-        name = `${base}.ged`
+        name = copy ? `${base} - sans les vivants.ged` : `${base}.ged`
+        if (copy) message = `Copie exportée : ${copy.hidden.toLocaleString('fr-FR')} personne${copy.hidden > 1 ? 's' : ''} masquée${copy.hidden > 1 ? 's' : ''}`
       }
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
       a.download = name
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-      setDirty(false)
-      if (treeRef.current) setPref(`dirty:${treeRef.current}`, null)
+      // Une copie incomplète ne vaut pas sauvegarde
+      if (!copy) {
+        setDirty(false)
+        if (treeRef.current) setPref(`dirty:${treeRef.current}`, null)
+      }
       toast(message)
     },
     [fileName, toast, localMedia],
@@ -220,6 +260,7 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
     unsaved.current = null
     undoStack.current = []
     redoStack.current = []
+    versioned.current = null
     setDirty(isDirty)
     setVersion((v) => v + 1)
   }, [])
@@ -233,6 +274,8 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
     dirty,
     countLocalMedia,
     exportFile,
+    history: undoStack.current.map((s) => s.label).reverse(),
+    undoMany,
     toast,
   }
   return { editor, toasts, dismiss: (id: number) => setToasts((t) => t.filter((x) => x.id !== id)), reset, flush, hasUnsaved: () => unsaved.current !== null }

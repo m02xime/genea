@@ -3,7 +3,6 @@
 
 import type { GDate } from './dates'
 import { fullName, normalize, parentsOf, type Database, type Person } from './model'
-import { sosaNumbers, sosaRoot } from './sosa'
 
 export type CheckKind = 'dates' | 'ages' | 'doublons' | 'liens'
 
@@ -107,31 +106,4 @@ export function checkTree(db: Database): Issue[] {
     add('doublons', false, 'doublon', `Même nom et même année de naissance (${g[0].birthYear}) : ${g.length} fiches`, ...g)
   }
   return out.sort((a, b) => Number(b.sure) - Number(a.sure) || fullName(a.persons[0]).localeCompare(fullName(b.persons[0]), 'fr'))
-}
-
-export interface Lead {
-  person: Person
-  sosa: bigint
-  missing: string[]
-}
-
-/** Pistes de recherche : ascendants directs du Sosa 1 auxquels il manque une information essentielle, les plus proches d'abord. */
-export function researchLeads(db: Database): Lead[] {
-  const root = sosaRoot(db)
-  if (!root) return []
-  const now = new Date().getFullYear()
-  const out: Lead[] = []
-  for (const [id, sosa] of sosaNumbers(db, root)) {
-    const p = db.persons.get(id)!
-    const { father, mother } = parentsOf(db, p)
-    const missing: string[] = []
-    if (!father && !mother) missing.push('parents')
-    else if (!father) missing.push('père')
-    else if (!mother) missing.push('mère')
-    if (!p.birth?.date) missing.push('date de naissance')
-    if (!p.birth?.place) missing.push('lieu de naissance')
-    if (!p.death && p.birthYear && now - p.birthYear > 110) missing.push('décès')
-    if (missing.length) out.push({ person: p, sosa, missing })
-  }
-  return out
 }

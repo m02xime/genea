@@ -9,7 +9,7 @@ export interface Route {
 }
 
 // Vues dont l'argument est un identifiant GEDCOM (@I12@) : les @ sont omis dans l'URL
-const XREF_VIEWS = ['fiche', 'arbre', 'descendance', 'sources']
+const XREF_VIEWS = ['fiche', 'arbre', 'descendance', 'sources', 'trajet']
 
 /** Adresse abîmée (copiée à moitié…) : on garde le texte tel quel au lieu de planter. */
 function decode(s: string) {

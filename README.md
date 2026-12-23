@@ -37,17 +37,27 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
   « ↑ Parent » / « ↓ Une génération en avant » qui redescend par le chemin emprunté, touches `↑` `↓` ;
   le Sosa 1 se choisit sur la fiche (« Définir comme Sosa 1 », enregistré dans l'en-tête sous `_ROOT`) ;
   à défaut, balise `_ROOT` ou `_SOSA 1` du fichier, sinon première personne du fichier : « ⤓ Sosa 1 » ou `Début` pour y revenir, et numéro Sosa
-  de la personne centrale par rapport à elle) et descendance dépliable.
-- Index des patronymes, des lieux et des sources (fiche de source avec auteur, dépôt d'archives, cote et documents joints) ; tableau de bord statistique.
+  de la personne centrale par rapport à elle) et descendance dépliable, avec numéros d'Aboville.
+- L'ascendance se présente aussi en **roue** (4 à 8 générations, pères à gauche, mères à droite, une couleur par grand-parent)
+  et en **liste** par numéro Sosa, faite pour être imprimée.
+- Index des patronymes, des lieux et des sources (fiche de source avec auteur, dépôt d'archives, cote et documents joints) ; tableau de bord.
+- **Statistiques** par thème (âges, familles, noms, lieux, calendrier, recherche), filtrées par lignée, sexe et siècle, avec comparaison
+  de deux sélections. L'effectif est toujours affiché, et un clic sur une barre montre les personnes comptées.
 - **Lien de parenté** entre deux personnes : nom du lien (cousin germain, grand-oncle…), ancêtres communs, chemin de chaque côté,
   autres liens par le sang (implexe) ou, à défaut, chemin par alliance. Le lien avec le Sosa 1 est rappelé sous le nom sur chaque fiche.
-- **Vérifier l'arbre** : dates incohérentes, âges surprenants, doublons probables, liens à revoir (une alerte peut être déclarée exacte),
-  et pistes de recherche (ascendants directs du Sosa 1 auxquels il manque un parent, une date ou un lieu).
-- Recherche rapide de personnes, de noms, de lieux et d'actions, avec les dernières personnes consultées.
+- **Vérifier l'arbre** : dates incohérentes, âges surprenants, doublons probables, liens à revoir (une alerte peut être déclarée exacte).
+  Deux fiches en double se **fusionnent** en choisissant la bonne valeur champ par champ (aussi depuis la fiche).
+- **Recherche en archives** : prochains actes à trouver pour remonter chaque branche, actes manquants par commune, période ou patronyme,
+  tableau des lacunes (export CSV) et journal des registres lus, enregistré dans le GEDCOM (`_RECH`).
+- **Périodes probables** : une naissance, un mariage ou un décès sans date est encadré d'après les dates de la famille, avec les indices utilisés.
+- Recherche tolérante aux variantes d'orthographe (« dupond » trouve « Dupont ») de personnes, de noms, de lieux et d'actions, avec les dernières personnes consultées.
 - Carte du monde des lieux (Leaflet), filtrable par naissances / mariages / décès, et par lignée : tout l'arbre,
   ascendants directs du Sosa 1, côté paternel ou côté maternel ; « Recadrer » ajuste le zoom sur les lieux affichés. Les coordonnées du fichier (`MAP LATI/LONG`) sont utilisées si présentes ;
   sinon, sur demande, les lieux sont localisés via geo.api.gouv.fr (communes françaises, grâce au code INSEE ou postal) puis Nominatim/OpenStreetMap.
   Seuls les noms de lieux sont envoyés, et les résultats sont mémorisés dans le navigateur.
+  Déplacements des ancêtres du Sosa 1, génération par génération, et parcours d'une personne (depuis sa fiche).
+- **Historique** (menu ⋯) : modifications de la séance, et 20 dernières versions de l'arbre gardées dans le navigateur, restaurables.
+- **Export sans les personnes vivantes** (menu ⋯) : noms, dates, lieux, notes et sources des vivants présumés sont retirés.
 - **Édition façon Filae** : identité, événements (date guidée : précision le / vers / avant / après / entre / de…à, jour, mois, année,
   calendrier grégorien, républicain ou julien avec convertisseur républicain ⇄ grégorien ; saisie libre en français toujours possible),
   ajout de père / mère / conjoint / enfant / frère ou sœur (nouvelle personne ou personne existante), détachement, suppression,
