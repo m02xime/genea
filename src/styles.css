@@ -590,6 +590,7 @@ h1 .editbtn { font-size: 1.1rem; font-family: system-ui, sans-serif; }
   .viewer-zoom .iconbtn { display: none; }
 }
 
+.export-box { display: flex; flex-direction: column; gap: 10px; }
 .export-choice {
   display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 12px 14px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2);
