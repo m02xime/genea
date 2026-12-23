@@ -139,7 +139,7 @@ export const TreeCanvas = forwardRef<CanvasHandle, Props>(function TreeCanvas(pr
       const { whole, bounds: b, focus: f, anchor = 0.5, start } = last.current
       if (whole || fitScale() >= READABLE) show(middle(b), fitScale(), animated, free())
       else if (start && fitScale(start) >= READABLE) show(middle(start), Math.min(fitScale(start), START), animated, free())
-      else show(middle(f), START, animated, { x: size.w * anchor, y: free().y })
+      else show(middle(f), START, animated, { x: Math.max(size.w * anchor, (f.w * START) / 2 + 12), y: free().y }) // la carte de départ reste entière sur un écran étroit
     }
     const zoomAt = (factor: number, at: { x: number; y: number }) => {
       release()
@@ -185,8 +185,10 @@ export const TreeCanvas = forwardRef<CanvasHandle, Props>(function TreeCanvas(pr
   useLayoutEffect(() => {
     const el = frame.current!
     const size = () => {
-      const below = parseFloat(getComputedStyle(document.body).paddingBottom) || 0
-      el.style.height = `${Math.max(340, window.innerHeight * 0.55, Math.floor(window.innerHeight - el.getBoundingClientRect().top - window.scrollY - below - 16))}px`
+      // Barre de navigation du téléphone
+      const nav = document.querySelector<HTMLElement>('.bottomnav')?.offsetHeight ?? 0
+      const below = (parseFloat(getComputedStyle(document.body).paddingBottom) || 0) + nav
+      el.style.height = `${Math.max(340, window.innerHeight * (nav ? 0.4 : 0.55), Math.floor(window.innerHeight - el.getBoundingClientRect().top - window.scrollY - below - 16))}px`
       tools.measure()
     }
     size()

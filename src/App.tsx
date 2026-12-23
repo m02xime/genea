@@ -12,6 +12,7 @@ import { Places, Sources, Surnames } from './components/Indexes'
 import { HistoryDialog } from './components/HistoryDialog'
 import { Kinship, kinshipArg } from './components/Kinship'
 import { Menu } from './components/Menu'
+import { BottomNav, pageTitle, PERSON_VIEWS, Tabs } from './components/Nav'
 import { Palette, type Command } from './components/Palette'
 import { Pedigree } from './components/Pedigree'
 import { PersonPage } from './components/PersonPage'
@@ -55,23 +56,8 @@ import { getTree as getCloudTree, renameTree as renameCloudTree } from './cloud/
 // La carte (et sa bibliothèque) n'est téléchargée que si l'on s'en sert
 const MapView = lazy(() => import('./components/MapView').then((m) => ({ default: m.MapView })))
 
-const PERSON_VIEWS = ['fiche', 'arbre', 'descendance']
-
-const TABS: [string, string][] = [
-  ['accueil', 'Accueil'],
-  ['fiche', 'Fiche'],
-  ['arbre', 'Ascendance'],
-  ['descendance', 'Descendance'],
-  ['parente', 'Parenté'],
-  ['noms', 'Patronymes'],
-  ['lieux', 'Lieux'],
-  ['metiers', 'Métiers'],
-  ['carte', 'Carte'],
-  ['statistiques', 'Statistiques'],
-  ['sources', 'Sources'],
-  ['recherche', 'Recherche'],
-  ['verifier', 'Vérifier'],
-]
+/** Téléphone ou tablette : les raccourcis clavier ne servent à rien. */
+const NO_KEYBOARD = window.matchMedia('(hover: none)').matches
 
 const MAX_RECENT = 10
 function readRecent(treeId: string): string[] {
@@ -112,7 +98,6 @@ export function App() {
   const [recent, setRecent] = useState<string[]>([])
   const treeInput = useRef<HTMLInputElement>(null)
   const mainRef = useRef<HTMLElement>(null)
-  const tabsRef = useRef<HTMLElement>(null)
   /** mise à jour de l'arbre ouvert depuis un fichier (null : fenêtre fermée) */
   const [reimport, setReimport] = useState<{ file?: File } | null>(null)
   const { user, loading: authLoading, signOut, linkError } = useAuth()
@@ -437,14 +422,10 @@ export function App() {
   }, [db, route, tree])
 
   useScrollMemory(mainRef, route, !!db)
-  // Petit écran : l'onglet actif reste visible dans la barre qui défile
-  useEffect(() => {
-    tabsRef.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' })
-  }, [route.view, !!db]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const p = currentId && db?.persons.get(currentId)
-    const page = db && route.view !== 'accueil' && TABS.find(([v]) => v === tab)?.[1]
+    const page = db && pageTitle(tab)
     document.title = p ? `${p.given} ${p.surname} — Généa` : page ? `${page} — Généa` : 'Généa — explorateur GEDCOM'
   }, [db, currentId, route.view])
 
@@ -655,7 +636,7 @@ export function App() {
     { label: 'Raccourcis clavier', words: 'aide', icon: 'help', run: () => setHelp(true) },
   ]
   const contributor = isContributor(sync.binding)
-  const commands = allCommands.filter((c) => !(c.edits && editor.readOnly) && !(c.direct && contributor) && !(c.exports && !editor.canExport))
+  const commands = allCommands.filter((c) => !(c.icon === 'help' && c.words === 'aide' && NO_KEYBOARD) && !(c.edits && editor.readOnly) && !(c.direct && contributor) && !(c.exports && !editor.canExport))
   const role = sync.binding?.role
   const unsent = contributor && !!db && hasUnsentDraft(sync.binding, serializeAll(db.roots))
   const toPropose = contributor ? proposeLabel(sync.draft, sync.binding?.sent, unsent) : undefined
@@ -705,18 +686,7 @@ export function App() {
               if (f) addTreeFile(f)
             }}
           />
-          <nav className="tabs" ref={tabsRef} aria-label="Pages">
-            {TABS.map(([v, label]) => (
-              <a
-                key={v}
-                className={tab === v ? 'on' : ''}
-                aria-current={tab === v ? 'page' : undefined}
-                href={PERSON_VIEWS.includes(v) && currentId ? href(v, currentId) : href(v)}
-              >
-                {label}
-              </a>
-            ))}
-          </nav>
+          <Tabs tab={tab} personId={currentId} />
           <button className="searchbtn" onClick={() => setPalette(true)} title="Rechercher (Ctrl+K ou /)" aria-label="Rechercher">
             <Icon name="search" size={16} /> <span className="searchbtn-label">Rechercher…</span> <kbd>Ctrl K</kbd>
           </button>
@@ -783,7 +753,7 @@ export function App() {
             <button className="export-only" onClick={print}>Imprimer la page</button>
             <div className="menu-sep" />
             <button onClick={() => setThemeOpen(true)}>Apparence…</button>
-            <button onClick={() => setHelp(true)}>Raccourcis clavier</button>
+            <button className="keys-only" onClick={() => setHelp(true)}>Raccourcis clavier</button>
             <a href={href('arbres')}>Mes arbres</a>
             <button onClick={() => closeTree()}>Fermer l’arbre</button>
           </Menu>
@@ -796,6 +766,7 @@ export function App() {
             </ErrorBoundary>
           </main>
         </div>
+        <BottomNav tab={tab} personId={currentId} onList={() => setListOpen(true)} />
         {palette && <Palette recent={recent.filter((id) => id !== currentId)} commands={commands} onClose={() => setPalette(false)} />}
         {reimport && (
           <ReimportDialog

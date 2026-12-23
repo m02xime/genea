@@ -147,7 +147,7 @@ export function Occupations({ name }: { name?: string }) {
                 )
               })}
             </div>
-            <p className="muted small">Mentions de profession datées, réparties par secteur (survolez une barre pour le détail).</p>
+            <p className="muted small">Mentions de profession datées, réparties par secteur<span className="keys-only"> (survolez une barre pour le détail)</span>.</p>
           </section>
         )}
       </div>

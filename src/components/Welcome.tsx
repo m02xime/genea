@@ -1,7 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import type { NewPersonInput } from '../gedcom/edit'
 import type { Sex } from '../gedcom/model'
-import { openOnKey } from './forms'
 
 interface Props {
   onFile: (name: string, buffer: ArrayBuffer) => void
@@ -14,6 +13,7 @@ interface Props {
 
 export function Welcome({ onFile, onNewTree, loading, error, cloud }: Props) {
   const input = useRef<HTMLInputElement>(null)
+  const [creating, setCreating] = useState(false)
   const [over, setOver] = useState(false)
   const [problem, setProblem] = useState<string>()
 
@@ -47,17 +47,16 @@ export function Welcome({ onFile, onNewTree, loading, error, cloud }: Props) {
           read(e.dataTransfer.files[0])
         }}
         onClick={() => input.current?.click()}
-        role="button"
-        tabIndex={0}
-        onKeyDown={openOnKey}
       >
         <div className="welcome-icon">🌳</div>
         <h1>Explorez votre arbre généalogique</h1>
         <p>
-          Glissez ici le fichier <code>.ged</code> exporté depuis Filae (ou une archive <code>.zip</code> / <code>.gdz</code> avec ses photos)
-          <br />
-          ou <u>cliquez pour le choisir</u>.
+          Ouvrez le fichier <code>.ged</code> exporté depuis Filae ou un autre logiciel, ou une archive <code>.zip</code> / <code>.gdz</code> avec ses photos.
+          <span className="keys-only"> Vous pouvez aussi le glisser ici.</span>
         </p>
+        <button type="button" className="btn primary welcome-open" disabled={loading}>
+          Choisir un fichier
+        </button>
         {loading && <p className="loading">Lecture du fichier…</p>}
         {(error ?? problem) && (
           <p className="error" role="alert">
@@ -70,19 +69,24 @@ export function Welcome({ onFile, onNewTree, loading, error, cloud }: Props) {
             read(f)
           }} />
       </div>
-      <p className="welcome-foot">
-        Le fichier reste sur votre ordinateur : rien n’est envoyé sur internet (sauf les noms de lieux si vous demandez à les localiser sur la carte).{' '}
-        <button className="linklike" onClick={loadExample}>
+      <div className="welcome-other">
+        <button type="button" className="btn" aria-expanded={creating} onClick={() => setCreating(!creating)}>
+          Commencer un nouvel arbre
+        </button>
+        <button type="button" className="btn" onClick={loadExample} disabled={loading}>
           Essayer avec un exemple
         </button>
+      </div>
+      {creating && <NewTree onCreate={onNewTree} />}
+      <p className="welcome-foot">
+        Le fichier reste sur votre appareil : rien n’est envoyé sur internet, sauf les noms de lieux si vous demandez à les localiser sur la carte.
       </p>
-      <NewTree onCreate={onNewTree} />
       <details className="help">
         <summary>Comment exporter mon arbre depuis Filae ?</summary>
         <ol>
           <li>Sur filae.com, ouvrez votre arbre.</li>
           <li>Dans les options de l’arbre, utilisez l’export au format <b>GEDCOM</b>.</li>
-          <li>Récupérez le fichier (dézippez-le s’il est compressé) puis déposez-le ici.</li>
+          <li>Récupérez le fichier (dézippez-le s’il est compressé) puis choisissez-le ici.</li>
         </ol>
       </details>
     </div>
@@ -97,8 +101,7 @@ function NewTree({ onCreate }: { onCreate: (first: NewPersonInput) => void }) {
   const [birthDate, setBirthDate] = useState('')
   const [birthPlace, setBirthPlace] = useState('')
   return (
-    <details className="help new-tree">
-      <summary>Ou commencer un nouvel arbre</summary>
+    <section className="help new-tree">
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -107,7 +110,7 @@ function NewTree({ onCreate }: { onCreate: (first: NewPersonInput) => void }) {
       >
         <p className="muted small">Saisissez la première personne de l’arbre (vous-même, en général).</p>
         <div className="grid2">
-          <input aria-label="Prénom(s)" placeholder="Prénom(s)" value={given} onChange={(e) => setGiven(e.target.value)} />
+          <input autoFocus aria-label="Prénom(s)" placeholder="Prénom(s)" value={given} onChange={(e) => setGiven(e.target.value)} />
           <input aria-label="Nom" placeholder="NOM" value={surname} onChange={(e) => setSurname(e.target.value.toUpperCase())} />
           <input aria-label="Date de naissance" placeholder="Date de naissance (ex. 12/03/1985)" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
           <input aria-label="Lieu de naissance" placeholder="Lieu de naissance" value={birthPlace} onChange={(e) => setBirthPlace(e.target.value)} />
@@ -123,6 +126,6 @@ function NewTree({ onCreate }: { onCreate: (first: NewPersonInput) => void }) {
           </button>
         </div>
       </form>
-    </details>
+    </section>
   )
 }

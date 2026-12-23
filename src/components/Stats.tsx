@@ -331,7 +331,7 @@ export function Stats({ arg }: { arg?: string }) {
   }
   const count = (n: number) => (
     <p className="muted small">
-      {fmt(n)} personne{n > 1 ? 's' : ''} dans la sélection. Un clic sur une barre montre les personnes.
+      {fmt(n)} personne{n > 1 ? 's' : ''} dans la sélection. Choisissez une barre pour voir les personnes.
     </p>
   )
 

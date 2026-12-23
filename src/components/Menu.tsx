@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 interface Props {
   /** contenu du bouton */
@@ -17,6 +17,16 @@ export function Menu({ button, label, buttonClass = 'iconbtn', className = '', m
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+
+  // Bouton près d'un bord de l'écran : le menu est décalé pour rester entier
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!open || !el) return
+    const { left, right } = el.getBoundingClientRect()
+    const shift = left < 8 ? 8 - left : Math.min(0, window.innerWidth - 8 - right)
+    if (shift) el.style.transform = `translateX(${Math.round(shift)}px)`
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -48,7 +58,7 @@ export function Menu({ button, label, buttonClass = 'iconbtn', className = '', m
         {button}
       </button>
       {open && (
-        <div className={`account-menu ${menuClass}`} onClick={(e) => (e.target as Element).closest('a, button') && setOpen(false)}>
+        <div ref={list} className={`account-menu ${menuClass}`} onClick={(e) => (e.target as Element).closest('a, button') && setOpen(false)}>
           {children}
         </div>
       )}

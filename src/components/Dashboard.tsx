@@ -89,7 +89,7 @@ export function Dashboard({ fileName, encoding, homeId, treeId, onReimport }: Pr
     <div className="dashboard">
       <div className="toolbar">
         <h1>Vue d’ensemble</h1>
-        <span className="muted small">
+        <span className="muted small dash-file">
           {fileName} · {db.header.source ?? 'logiciel inconnu'}
           {db.header.date && ` · exporté le ${db.header.date.toLowerCase()}`}
           {db.header.gedcom && ` · GEDCOM ${db.header.gedcom}`} · {encoding}
@@ -102,8 +102,8 @@ export function Dashboard({ fileName, encoding, homeId, treeId, onReimport }: Pr
       <div className="stats-row">
         <div className="stat"><b>{s.count.toLocaleString('fr-FR')}</b><span>personnes</span></div>
         <div className="stat"><b>{s.families.toLocaleString('fr-FR')}</b><span>familles</span></div>
-        <div className="stat"><b>{db.surnames.size.toLocaleString('fr-FR')}</b><span>patronymes</span></div>
-        <div className="stat"><b>{db.places.size.toLocaleString('fr-FR')}</b><span>lieux</span></div>
+        <a className="stat" href={href('noms')}><b>{db.surnames.size.toLocaleString('fr-FR')}</b><span>patronymes</span></a>
+        <a className="stat" href={href('lieux')}><b>{db.places.size.toLocaleString('fr-FR')}</b><span>lieux</span></a>
         {s.minYear !== undefined && <div className="stat"><b>{s.minYear} – {s.maxYear}</b><span>période couverte</span></div>}
         {s.avgAge !== undefined && <div className="stat"><b>{s.avgAge} ans</b><span>âge moyen au décès</span></div>}
       </div>
@@ -130,7 +130,7 @@ export function Dashboard({ fileName, encoding, homeId, treeId, onReimport }: Pr
                 <PersonChip p={s.oldest} />
               </>
             )}
-            <p className="muted small">
+            <p className="muted small keys-only">
               Astuce : <kbd>Ctrl</kbd>+<kbd>K</kbd> ou <kbd>/</kbd> pour chercher n’importe qui.
             </p>
           </section>
@@ -140,7 +140,13 @@ export function Dashboard({ fileName, encoding, homeId, treeId, onReimport }: Pr
           <h2>Faire avancer l’arbre</h2>
           <div className="dash-links">
             <a href={href('verifier')}>
-              <b>{checks.issues.toLocaleString('fr-FR')}</b> incohérence{checks.issues > 1 ? 's' : ''} à vérifier
+              {checks.issues ? (
+                <>
+                  <b>{checks.issues.toLocaleString('fr-FR')}</b> incohérence{checks.issues > 1 ? 's' : ''} à vérifier
+                </>
+              ) : (
+                '✓ Aucune incohérence trouvée'
+              )}
             </a>
             <a href={href('recherche')}>
               <b>{checks.front.toLocaleString('fr-FR')}</b> ancêtre{checks.front > 1 ? 's' : ''} dont les parents restent à trouver

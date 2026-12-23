@@ -15,6 +15,7 @@ import { Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common
 import { Citations } from './Citations'
 import { Icon } from './Icon'
 import { kinshipArg } from './Kinship'
+import { Menu } from './Menu'
 import { MergeDialog } from './MergeDialog'
 import { MediaDialog, MediaThumb, MediaViewer, Portrait } from './MediaUI'
 import { AddPersonDialog, CitationsDialog, confirmDeletePerson, EventDialog, IdentityDialog, NotesDialog, type Relation } from './EditDialogs'
@@ -244,30 +245,31 @@ export function PersonPage({ id }: { id: string }) {
             >
               ★ Sosa 1
             </span>
-          ) : (
-            <button
-              type="button"
-              className="btn edit-only direct-only"
-              onClick={() => editor.apply(`${fullName(p)} défini(e) comme Sosa 1`, (d) => setSosaRoot(d, p.id))}
-              title="Faire partir de cette personne la numérotation Sosa (ascendance, carte). Le choix est enregistré dans l’arbre."
-            >
-              ☆ Définir comme Sosa 1
-            </button>
-          )}
-          {p.events.some((e) => e.place) && (
-            <a className="btn" href={href('trajet', p.id)} title="Ses étapes sur la carte">
-              Parcours
-            </a>
-          )}
+          ) : null}
           <button type="button" className="btn edit-only" onClick={() => setDialog({ type: 'act' })} title="Naissance, mariage ou décès : l’événement, les parents, les témoins, la source et l’image en une fois">
             <Icon name="edit" size={16} /> Saisir un acte
           </button>
-          <button type="button" className="btn edit-only" onClick={() => setDialog({ type: 'merge' })} title="Une autre fiche désigne la même personne">
-            Fusionner…
-          </button>
-          <button type="button" className="btn edit-only" onClick={() => confirmDeletePerson(editor, p, relative?.id)} title="Supprimer cette personne" aria-label="Supprimer cette personne">
-            <Icon name="trash" size={16} />
-          </button>
+          {(!editor.readOnly || p.events.some((e) => e.place)) && (
+            <Menu button={<Icon name="more" size={16} />} buttonClass="btn" label="Autres actions sur cette personne">
+              {p.events.some((e) => e.place) && <a href={href('trajet', p.id)}>Son parcours sur la carte</a>}
+              {root?.id !== p.id && (
+                <button
+                  type="button"
+                  className="edit-only direct-only"
+                  onClick={() => editor.apply(`${fullName(p)} défini(e) comme Sosa 1`, (d) => setSosaRoot(d, p.id))}
+                  title="Faire partir de cette personne la numérotation Sosa (ascendance, carte). Le choix est enregistré dans l’arbre."
+                >
+                  Définir comme Sosa 1
+                </button>
+              )}
+              <button type="button" className="edit-only" onClick={() => setDialog({ type: 'merge' })} title="Une autre fiche désigne la même personne">
+                Fusionner avec une autre fiche…
+              </button>
+              <button type="button" className="edit-only danger" onClick={() => confirmDeletePerson(editor, p, relative?.id)}>
+                Supprimer cette personne…
+              </button>
+            </Menu>
+          )}
         </nav>
       </header>
 

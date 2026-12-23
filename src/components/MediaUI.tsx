@@ -491,7 +491,7 @@ export function MediaDialog({ owner, media, initialFiles, defaultType, onClose }
         <input type="checkbox" checked={primary} onChange={(e) => setPrimary(e.target.checked)} />
         Photo principale (affichée comme portrait sur la fiche)
       </label>
-      {!media && <p className="muted small">Les fichiers restent dans ce navigateur. Exportez en .zip pour les emporter avec l’arbre.</p>}
+      {!media && <p className="muted small">Les fichiers sont gardés sur cet appareil, et en ligne si l’arbre est enregistré dans votre compte. L’export .zip les emporte avec l’arbre.</p>}
     </Modal>
   )
 }
