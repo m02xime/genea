@@ -20,9 +20,10 @@ const options = (labels: Record<string, string>) =>
 /** Dossiers de recherche sur une question difficile. `about` : ouvre un nouveau dossier sur cette personne. */
 export function Enigmas({ ignored, journal, onRead, onEnter, q, about }: Common & { about?: string }) {
   const db = useDb()
+  const { readOnly } = useEditor()
   const list = useMemo(() => readEnigmas(db), [db])
   const [editing, setEditing] = useState<Enigma | null>(() => {
-    const p = about ? db.persons.get(about) : undefined
+    const p = about && !readOnly ? db.persons.get(about) : undefined
     return p ? { ...emptyEnigma(), question: `Qui sont les parents de ${fullName(p)} ?`, persons: [p.id] } : null
   })
   const close = () => {
@@ -34,7 +35,7 @@ export function Enigmas({ ignored, journal, onRead, onEnter, q, about }: Common 
   return (
     <>
       <div className="filters">
-        <button className="btn small primary" onClick={() => setEditing(emptyEnigma())}>
+        <button className="btn small primary edit-only" onClick={() => setEditing(emptyEnigma())}>
           + Énigme
         </button>
       </div>
@@ -84,10 +85,10 @@ function CaseBody({ enigma: e, onEdit, ignored, journal, onRead, onEnter }: Omit
             <PersonLink p={p} /> <span className="muted">{lifespan(p)}</span>
           </span>
         ))}
-        <button className="btn small" onClick={onEdit}>
+        <button className="btn small edit-only" onClick={onEdit}>
           Modifier
         </button>
-        <button className="btn small" onClick={() => onRead({ ...emptyReading(), persons: persons.map((p) => p.id) })}>
+        <button className="btn small edit-only" onClick={() => onRead({ ...emptyReading(), persons: persons.map((p) => p.id) })}>
           Noter une lecture
         </button>
       </div>

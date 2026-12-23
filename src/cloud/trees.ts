@@ -1,5 +1,6 @@
 // Accès aux arbres et médias en ligne (table « trees » et bucket « media », voir supabase/schema.sql).
 
+import type { GuestRole, Role } from './access'
 import { frenchError } from './errors'
 import { supabase } from './supabase'
 
@@ -12,6 +13,11 @@ export interface TreeSummary {
   person_count: number
   version: number
   updated_at: string
+  /** droit du compte connecté sur cet arbre */
+  role: Role
+  can_export: boolean
+  /** des personnes au droit restreint attendent une copie masquée à jour */
+  copy_stale: boolean
 }
 
 export interface TreeRecord extends TreeSummary {
@@ -44,23 +50,60 @@ async function requireSession() {
   if (error || !data.user) throw new Error('Session expirée : reconnectez-vous pour continuer la synchronisation.')
 }
 
+/** La base en ligne n'a pas encore les droits par personne (supabase/schema.sql pas réexécuté) : tout invité peut modifier, comme avant. */
+const isOldBase = (error: { code?: string } | null) => ['PGRST202', 'PGRST204', '42703', '42883'].includes(error?.code ?? '')
+
+async function withRole<T extends { owner: string }>(row: T): Promise<T & Pick<TreeSummary, 'role' | 'can_export' | 'copy_stale'>> {
+  const { data } = await client().auth.getSession()
+  return { ...row, role: row.owner === data.session?.user.id ? 'owner' : 'editor', can_export: true, copy_stale: false }
+}
+
 export async function listTrees(): Promise<TreeSummary[]> {
+  const list = await client().rpc('tree_list')
+  if (!isOldBase(list.error)) {
+    fail(list.error)
+    return list.data ?? []
+  }
   const { data, error } = await client().from('trees').select(SUMMARY).order('updated_at', { ascending: false })
   fail(error)
-  return data ?? []
+  return Promise.all((data ?? []).map(withRole))
 }
 
+/** Arbre et son texte ; pour un droit restreint, la copie sans les personnes vivantes. */
 export async function getTree(id: string): Promise<TreeRecord> {
+  const opened = await client().rpc('open_tree', { t: id })
+  if (!isOldBase(opened.error)) {
+    fail(opened.error)
+    if (!opened.data) {
+      await requireSession()
+      throw new Error('Cet arbre n’est plus partagé avec vous, ou a été supprimé.')
+    }
+    if (!opened.data.gedcom) throw new Error('La copie de cet arbre est en préparation : elle arrivera à la prochaine ouverture de l’arbre par son propriétaire.')
+    return opened.data as TreeRecord
+  }
   const { data, error } = await client().from('trees').select(`${SUMMARY}, gedcom`).eq('id', id).single()
   fail(error)
-  return data as TreeRecord
+  return withRole(data as unknown as TreeRecord)
 }
 
-export async function getTreeVersion(id: string): Promise<number | undefined> {
-  const { data, error } = await client().from('trees').select('version').eq('id', id).maybeSingle()
+/** Version en ligne et droit actuel, sans le texte. undefined : arbre supprimé, ou plus partagé. */
+export async function getTreeState(id: string): Promise<TreeSummary | undefined> {
+  const list = await client().rpc('tree_list', { t: id })
+  if (!isOldBase(list.error)) {
+    fail(list.error)
+    if (!list.data?.length) await requireSession()
+    return list.data?.[0]
+  }
+  const { data, error } = await client().from('trees').select(SUMMARY).eq('id', id).maybeSingle()
   fail(error)
   if (!data) await requireSession()
-  return data?.version
+  return data ? withRole(data as unknown as TreeSummary) : undefined
+}
+
+export async function putTreeCopy(id: string, version: number, gedcom: string, persons: number, files: string[]): Promise<boolean> {
+  const { data, error } = await client().rpc('put_tree_copy', { t: id, v: version, body: gedcom, persons, documents: files })
+  fail(error)
+  return !!data
 }
 
 export async function createTree(name: string, gedcom: string, personCount: number): Promise<TreeSummary> {
@@ -70,7 +113,7 @@ export async function createTree(name: string, gedcom: string, personCount: numb
     .select(SUMMARY)
     .single()
   fail(error)
-  return data as TreeSummary
+  return withRole(data as unknown as TreeSummary)
 }
 
 /**
@@ -112,18 +155,40 @@ export async function deleteTree(ownerId: string, id: string) {
 export interface Member {
   email: string
   added_at: string
+  role: GuestRole
+  can_export: boolean
+  /** dernière ouverture de l'arbre */
+  seen_at: string | null
 }
 
-export async function listMembers(treeId: string): Promise<Member[]> {
+/** `oldBase` : la base ne connaît pas encore les droits, seul « peut modifier » existe. */
+export async function listMembers(treeId: string): Promise<{ members: Member[]; oldBase: boolean }> {
+  const full = await client().from('tree_members').select('email, added_at, role, can_export, seen_at').eq('tree_id', treeId).order('added_at')
+  if (!isOldBase(full.error)) {
+    fail(full.error)
+    return { members: (full.data ?? []) as Member[], oldBase: false }
+  }
   const { data, error } = await client().from('tree_members').select('email, added_at').eq('tree_id', treeId).order('added_at')
   fail(error)
-  return data ?? []
+  return { members: (data ?? []).map((m) => ({ ...m, role: 'editor', can_export: true, seen_at: null })), oldBase: true }
 }
 
-/** Donne accès à l'arbre (lecture et modification) au compte de cette adresse, existant ou futur. Réservé au propriétaire. */
-export async function addMember(treeId: string, email: string) {
-  const { error } = await client().from('tree_members').insert({ tree_id: treeId, email: email.trim().toLowerCase() })
+/** Donne accès à l'arbre au compte de cette adresse, existant ou futur. Réservé au propriétaire. */
+export async function addMember(treeId: string, email: string, role: GuestRole, canExport: boolean) {
+  const row = { tree_id: treeId, email: email.trim().toLowerCase() }
+  let { error } = await client().from('tree_members').insert({ ...row, role, can_export: canExport })
+  // Sur une base sans les droits, toute invitation donne le droit de modifier : jamais à la place d'un autre
+  if (isOldBase(error)) {
+    if (role !== 'editor') throw new Error('Ce droit demande la mise à jour de la base en ligne (voir DEPLOIEMENT.md).')
+    ;({ error } = await client().from('tree_members').insert(row))
+  }
   if (error?.code === '23505') throw new Error('Cette personne a déjà accès à l’arbre.')
+  fail(error)
+}
+
+/** Change le droit d'une personne déjà invitée. Réservé au propriétaire. */
+export async function changeMember(treeId: string, email: string, change: { role?: GuestRole; can_export?: boolean }) {
+  const { error } = await client().from('tree_members').update(change).eq('tree_id', treeId).eq('email', email)
   fail(error)
 }
 
@@ -137,8 +202,8 @@ export async function removeMember(treeId: string, email: string) {
 // Les fichiers sont rangés chez le propriétaire de l'arbre : <propriétaire>/<arbre>/…, y compris ceux ajoutés par un membre.
 
 /** Chemin dans le bucket : <propriétaire>/<arbre>/<chemin GEDCOM, ex. medias/photo.jpg> */
-const objectPath = (ownerId: string, treeId: string, file: string) =>
-  `${ownerId}/${treeId}/${file.replace(/\\/g, '/').replace(/^([a-z]:)?\/+/i, '')}`
+export const mediaKeyOf = (file: string) => file.replace(/\\/g, '/').replace(/^([a-z]:)?\/+/i, '')
+const objectPath = (ownerId: string, treeId: string, file: string) => `${ownerId}/${treeId}/${mediaKeyOf(file)}`
 
 export async function uploadMedia(ownerId: string, treeId: string, file: string, blob: Blob) {
   const { error } = await client()

@@ -1,3 +1,5 @@
+import { GUEST_ROLES, type GuestRole } from './access'
+import { refreshCopy } from './copy'
 import { frenchError } from './errors'
 import { useEffect, useState } from 'react'
 import { askConfirm } from '../components/dialogs'
@@ -8,7 +10,7 @@ import { getPref, setPref } from '../storage'
 import { useAuth } from './auth'
 import { cloudEnabled } from './supabase'
 import type { SyncStatus } from './sync'
-import { addMember, listMembers, removeMember, type Member } from './trees'
+import { addMember, changeMember, listMembers, removeMember, type Member } from './trees'
 
 // ——— Connexion ———
 
@@ -258,16 +260,29 @@ interface ShareProps {
   onClose: () => void
 }
 
+const day = (iso: string) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' }).format(new Date(iso))
+
 export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose }: ShareProps) {
   const { user } = useAuth()
+  const me = user?.email?.toLowerCase()
   const [members, setMembers] = useState<Member[] | null>(null)
+  /** base en ligne pas encore mise à jour : seul « peut modifier » existe */
+  const [oldBase, setOldBase] = useState(false)
   const [email, setEmail] = useState('')
+  const [role, setRole] = useState<GuestRole>('reader')
+  const [canExport, setCanExport] = useState(true)
+  const [told, setTold] = useState<{ email: string; text: string }>()
+  const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
 
   const refresh = () =>
     listMembers(treeId)
-      .then(setMembers)
+      .then((r) => {
+        setMembers(r.members)
+        setOldBase(r.oldBase)
+        if (r.oldBase) setRole('editor')
+      })
       .catch((e) => setError(frenchError(e)))
   useEffect(() => {
     refresh()
@@ -289,24 +304,46 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
     run(async () => {
       const addr = email.trim().toLowerCase()
       if (!/^\S+@\S+\.\S+$/.test(addr)) throw new Error('Adresse e-mail invalide.')
-      if (addr === user?.email?.toLowerCase()) throw new Error('C’est votre propre adresse.')
-      await addMember(treeId, addr)
+      if (addr === me) throw new Error('C’est votre propre adresse.')
+      await addMember(treeId, addr, role, role === 'editor' || canExport)
       setEmail('')
+      setCopied(false)
+      setTold({
+        email: addr,
+        text: `Bonjour,\n\nJe partage avec vous l’arbre généalogique « ${name} ».\nOuvrez ${window.location.origin} et connectez-vous avec l’adresse ${addr} : l’arbre est dans « Mes arbres ».`,
+      })
       await refresh()
+      if (role === 'restricted') await refreshCopy(treeId)
+    })
+
+  const change = (m: Member, c: { role?: GuestRole; can_export?: boolean }) =>
+    run(async () => {
+      if (c.role && c.role !== 'editor' && m.role !== c.role && (m.role === 'editor' || c.role === 'restricted')) {
+        const text = `${GUEST_ROLES[c.role].help}\nCe que cette personne a déjà vu ou téléchargé ne peut pas être repris.`
+        if (!(await askConfirm(`${m.email} : passer en « ${GUEST_ROLES[c.role].label} » ?`, { text, confirm: 'Changer le droit' }))) return
+      }
+      await changeMember(treeId, m.email, c)
+      await refresh()
+      if (c.role === 'restricted') await refreshCopy(treeId)
     })
 
   const remove = (m: Member) =>
     run(async () => {
-      const text = `« ${name} » restera sur ses appareils, mais ne sera plus synchronisé.`
+      const text =
+        m.role === 'editor'
+          ? `« ${name} » restera sur ses appareils, mais ne sera plus synchronisé.`
+          : `« ${name} » sera retiré de ses appareils à la prochaine ouverture. Ce qui a déjà été vu ou téléchargé ne peut pas être repris.`
       if (!(await askConfirm(`Retirer l’accès de ${m.email} ?`, { text, confirm: 'Retirer', danger: true }))) return
       await removeMember(treeId, m.email)
+      if (told?.email === m.email) setTold(undefined)
       await refresh()
     })
 
+  const mine = members?.find((m) => m.email === me)
   const leave = () =>
     run(async () => {
       if (!user?.email) return
-      const text = 'L’arbre restera sur cet appareil, mais ne recevra plus les modifications.'
+      const text = mine && mine.role !== 'editor' ? 'L’arbre sera aussi retiré de cet appareil.' : 'L’arbre restera sur cet appareil, mais ne recevra plus les modifications.'
       if (!(await askConfirm(`Quitter « ${name} » ?`, { text, confirm: 'Quitter', danger: true }))) return
       await removeMember(treeId, user.email)
       onLeft()
@@ -314,12 +351,32 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
     })
 
   return (
-    <Modal title={`Partager « ${name} »`} onClose={onClose} onSubmit={isOwner && !busy && email.trim() ? invite : undefined} submitLabel="Inviter" guard={false}>
-      <p className="muted small">
-        Les personnes invitées retrouvent l’arbre dans « 🗂 Mes arbres » en se connectant avec leur adresse (le compte est créé à la première
-        connexion). Elles peuvent le consulter et le modifier, ainsi que ses médias ; chacun voit les modifications des autres en quelques
-        secondes. Seul le propriétaire peut inviter, retirer un accès ou supprimer l’arbre.
-      </p>
+    <Modal title={`Partager « ${name} »`} onClose={onClose} onSubmit={isOwner && !busy && members && email.trim() ? invite : undefined} submitLabel="Inviter" guard={false}>
+      {isOwner && oldBase && (
+        <p className="error small">
+          Les droits « Lecture seule » et « Restreint » demandent la mise à jour de la base en ligne : exécutez le fichier supabase/schema.sql (voir DEPLOIEMENT.md). En attendant, toute personne
+          invitée peut modifier l’arbre.
+        </p>
+      )}
+      {told && (
+        <div className="share-told">
+          <b className="small">{told.email} a maintenant accès à l’arbre.</b>
+          <div className="muted small">Généa n’envoie pas d’e-mail : prévenez cette personne, par exemple avec ce message.</div>
+          <textarea readOnly rows={6} value={told.text} aria-label="Message à envoyer" onFocus={(e) => e.target.select()} />
+          <button
+            type="button"
+            className="btn small"
+            onClick={() =>
+              navigator.clipboard.writeText(told.text).then(
+                () => setCopied(true),
+                () => setError('Copie impossible : sélectionnez le texte du message.'),
+              )
+            }
+          >
+            {copied ? '✓ Copié' : 'Copier le message'}
+          </button>
+        </div>
+      )}
       <ul className="share-list">
         <li>
           <span>👑 {isOwner ? `${user?.email} (vous)` : ownerEmail ?? 'Propriétaire'}</span>
@@ -327,22 +384,70 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
         </li>
         {members === null && !error && <li className="muted small">Chargement…</li>}
         {members?.map((m) => (
-          <li key={m.email}>
-            <span>👤 {m.email === user?.email?.toLowerCase() ? `${m.email} (vous)` : m.email}</span>
+          <li key={m.email} className="share-member">
+            <span className="share-who">
+              👤 {m.email === me ? `${m.email} (vous)` : m.email}
+              {isOwner && !oldBase && <span className="muted small"> · {m.seen_at ? `vu le ${day(m.seen_at)}` : `invitation du ${day(m.added_at)}, pas encore ouverte`}</span>}
+            </span>
             {isOwner ? (
-              <button type="button" className="linklike small" disabled={busy} onClick={() => remove(m)}>
-                Retirer
-              </button>
+              <span className="share-rights">
+                <select
+                  aria-label={`Droit de ${m.email}`}
+                  title={GUEST_ROLES[m.role].help}
+                  value={m.role}
+                  disabled={busy || oldBase}
+                  onChange={(e) => change(m, { role: e.target.value as GuestRole })}
+                >
+                  {Object.entries(GUEST_ROLES).map(([k, r]) => (
+                    <option key={k} value={k}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+                {m.role !== 'editor' && (
+                  <label className="share-check">
+                    <input type="checkbox" checked={m.can_export} disabled={busy} onChange={(e) => change(m, { can_export: e.target.checked })} />
+                    export
+                  </label>
+                )}
+                <button type="button" className="linklike small" disabled={busy} onClick={() => remove(m)}>
+                  Retirer
+                </button>
+              </span>
             ) : (
-              <span className="muted small">peut modifier</span>
+              <span className="muted small">{GUEST_ROLES[m.role].label.toLowerCase()}</span>
             )}
           </li>
         ))}
       </ul>
       {isOwner ? (
-        <Field label="Inviter par adresse e-mail">
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="cousine@exemple.fr" disabled={busy} />
-        </Field>
+        <>
+          <Field label="Inviter par adresse e-mail">
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="cousine@exemple.fr" disabled={busy} />
+          </Field>
+          <fieldset className="share-roles" disabled={busy}>
+            <legend>Cette personne pourra</legend>
+            {(Object.keys(GUEST_ROLES) as GuestRole[]).map((k) => (
+              <label key={k} className="share-role">
+                <input type="radio" name="share-role" checked={role === k} disabled={oldBase && k !== 'editor'} onChange={() => setRole(k)} />
+                <span>
+                  <b>{GUEST_ROLES[k].label}</b>
+                  <span className="muted small">{GUEST_ROLES[k].help}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          {role !== 'editor' && (
+            <label className="share-check">
+              <input type="checkbox" checked={canExport} disabled={busy} onChange={(e) => setCanExport(e.target.checked)} />
+              Proposer l’export et l’impression
+            </label>
+          )}
+          <p className="muted small">
+            Le droit peut être changé à tout moment. Vous seul invitez, retirez un accès ou supprimez l’arbre. Sans l’export, les boutons sont masqués, mais ce qui s’affiche à l’écran peut toujours être
+            copié.
+          </p>
+        </>
       ) : (
         <p className="small">
           <button type="button" className="linklike small" disabled={busy} onClick={leave}>

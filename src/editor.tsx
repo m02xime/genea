@@ -8,7 +8,8 @@ import { withoutLiving } from './gedcom/privacy'
 import { buildDatabase, parseGedcom, type Database } from './gedcom/model'
 import { serializeAll } from './gedcom/parse'
 import { mediaBlob } from './media'
-import { mediaFilesOf } from './cloud/sync'
+import { isReadOnly, mayExport } from './cloud/access'
+import { mediaFilesOf, readBinding } from './cloud/sync'
 import { addVersion, saveTreeText, setPref } from './storage'
 
 const MAX_HISTORY = 50
@@ -21,6 +22,10 @@ export interface Toast {
 }
 
 export interface Editor {
+  /** Arbre partagé en lecture seule : rien ne peut être modifié. */
+  readOnly: boolean
+  /** Le propriétaire autorise l'export et l'impression. */
+  canExport: boolean
   /** Exécute une modification ; renvoie le résultat de fn, ou undefined en cas d'erreur. `replaces` : tout l'arbre est remplacé. */
   apply: <T>(label: string, fn: (db: Database) => T, replaces?: boolean) => T | undefined
   undo: () => void
@@ -129,10 +134,17 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
     [setDb, persist],
   )
 
+  /** Arbre partagé en lecture seule : refuse la modification, où qu'elle soit demandée. */
+  const refused = useCallback(() => {
+    if (!isReadOnly(readBinding(treeRef.current))) return false
+    toast('Cet arbre est partagé avec vous en lecture seule.', { error: true })
+    return true
+  }, [toast])
+
   const apply = useCallback(
     <T,>(label: string, fn: (db: Database) => T, replaces = false): T | undefined => {
       const current = dbRef.current
-      if (!current) return undefined
+      if (!current || refused()) return undefined
       const before = serializeAll(current.roots)
       const personsBefore = current.persons.size
       try {
@@ -159,12 +171,13 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
         return undefined
       }
     },
-    [commit, setDb, toast],
+    [commit, setDb, toast, refused],
   )
 
   const travel = useCallback(
     (from: typeof undoStack, to: typeof undoStack, verb: string) => {
       const current = dbRef.current
+      if (from.current.length && refused()) return
       const snap = from.current.pop()
       if (!current || !snap) return
       to.current.push({ label: snap.label, text: serializeAll(current.roots) })
@@ -173,7 +186,7 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
       commit(next)
       toast(`${verb} : ${snap.label.charAt(0).toLowerCase()}${snap.label.slice(1)}`)
     },
-    [commit, toast],
+    [commit, toast, refused],
   )
   const undo = useCallback(() => travel(undoStack, redoStack, 'Annulé'), [travel])
   const redo = useCallback(() => travel(redoStack, undoStack, 'Rétabli'), [travel])
@@ -182,7 +195,7 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
     (n: number) => {
       const current = dbRef.current
       const count = Math.min(n, undoStack.current.length)
-      if (!current || !count) return
+      if (!current || !count || refused()) return
       // Chaque étape passe dans « rétablir », comme si on avait annulé une à une
       let text = serializeAll(current.roots)
       for (let i = 0; i < count; i++) {
@@ -195,7 +208,7 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
       commit(next)
       toast(`${count} modification${count > 1 ? 's' : ''} annulée${count > 1 ? 's' : ''}`)
     },
-    [commit, toast],
+    [commit, toast, refused],
   )
 
   const localMedia = useCallback(async () => {
@@ -215,6 +228,7 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
     async (kind: 'ged' | 'zip' | 'public' = 'ged') => {
       const current = dbRef.current
       if (!current) return
+      if (!mayExport(readBinding(treeRef.current))) return toast('Le propriétaire n’a pas autorisé le téléchargement de cet arbre.', { error: true })
       const base = fileName.replace(/\.(ged|gedcom|zip|gdz)$/i, '') || 'arbre'
       const copy = kind === 'public' ? withoutLiving(current) : undefined
       const text = serializeAll(prepareExport(copy?.roots ?? current.roots))
@@ -271,6 +285,8 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
     redo,
     canUndo: undoStack.current.length > 0,
     canRedo: redoStack.current.length > 0,
+    readOnly: isReadOnly(readBinding(treeId)),
+    canExport: mayExport(readBinding(treeId)),
     dirty,
     countLocalMedia,
     exportFile,

@@ -93,10 +93,10 @@ export function Sites({ treeId, ignored, journal, onRead, onEnter, q }: Common &
         <label className="small">
           <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Tous mes arbres de ce navigateur
         </label>
-        <button className="btn small" onClick={exportCsv} disabled={!total}>
+        <button className="btn small export-only" onClick={exportCsv} disabled={!total}>
           Exporter en CSV
         </button>
-        <button className="btn small" onClick={() => window.print()} disabled={!total}>
+        <button className="btn small export-only" onClick={() => window.print()} disabled={!total}>
           Imprimer
         </button>
       </div>

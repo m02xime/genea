@@ -217,11 +217,11 @@ export function Sources({ id }: { id?: string }) {
             </a>{' '}
             › {s.title}
           </h1>
-          <button className="btn" onClick={() => setEditing('edit')}>
+          <button className="btn edit-only" onClick={() => setEditing('edit')}>
             <Icon name="edit" size={16} /> Modifier
           </button>
           <button
-            className="btn"
+            className="btn edit-only"
             onClick={async () => {
               const n = owners.length
               const text = n ? `Elle est citée par ${n} fiche${n > 1 ? 's' : ''} : ces citations seront retirées aussi.` : undefined
@@ -274,7 +274,7 @@ export function Sources({ id }: { id?: string }) {
         <section className="card">
           <div className="card-head">
             <h2>Documents {s.media.length > 0 && <span className="muted">({s.media.length})</span>}</h2>
-            <button type="button" className="btn small" onClick={() => setDoc('new')}>
+            <button type="button" className="btn small edit-only" onClick={() => setDoc('new')}>
               + Photo / document
             </button>
           </div>
@@ -334,7 +334,7 @@ export function Sources({ id }: { id?: string }) {
       <div className="toolbar">
         <h1>Sources ({db.sources.size})</h1>
         <input type="search" placeholder="Filtrer les sources…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus={autoFocus} />
-        <button className="btn primary" onClick={() => setEditing('new')}>
+        <button className="btn primary edit-only" onClick={() => setEditing('new')}>
           + Nouvelle source
         </button>
       </div>

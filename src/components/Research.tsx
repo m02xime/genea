@@ -118,7 +118,7 @@ export function ActLine({ act, onRead, onEnter, named, tree }: { act: Act; named
         )}
       </div>
       {!tree && (
-        <div className="act-buttons">
+        <div className="act-buttons edit-only">
           <button className="btn small" title="L’acte est trouvé : saisir ce qu’il dit" onClick={() => onEnter(act)}>
             Saisir l’acte
           </button>
@@ -163,7 +163,7 @@ function Front({ ignored, journal, toggle, onRead, onEnter, q }: Common) {
                   <button className="linklike small" title="Ses parents resteront inconnus : ne plus proposer cette personne" onClick={() => toggle(both(f), true)}>
                     Ne plus chercher
                   </button>
-                  <a className="small" href={href('recherche', `enigmes:${f.person.id}`)} title="Poser la question, les hypothèses et les indices">
+                  <a className="small edit-only" href={href('recherche', `enigmes:${f.person.id}`)} title="Poser la question, les hypothèses et les indices">
                     Ouvrir une énigme
                   </a>
                 </div>
@@ -363,7 +363,7 @@ function Gaps({ ignored, toggle, q }: Common) {
           <option value="annee">Par année de naissance</option>
           <option value="sosa">Par numéro Sosa</option>
         </select>
-        <button className="btn small" onClick={exportCsv} disabled={!list.length}>
+        <button className="btn small export-only" onClick={exportCsv} disabled={!list.length}>
           Exporter en CSV
         </button>
       </div>
@@ -503,7 +503,7 @@ function Journal({ journal, onRead, q }: Common) {
             </option>
           ))}
         </select>
-        <button className="btn small primary" onClick={() => onRead(emptyReading())}>
+        <button className="btn small primary edit-only" onClick={() => onRead(emptyReading())}>
           + Registre lu
         </button>
       </div>
@@ -544,7 +544,7 @@ function Journal({ journal, onRead, q }: Common) {
                 )}
                 {r.note && <div className="small note">{r.note}</div>}
               </div>
-              <button className="btn small" onClick={() => onRead(r)}>
+              <button className="btn small edit-only" onClick={() => onRead(r)}>
                 Modifier
               </button>
             </li>

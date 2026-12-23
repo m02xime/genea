@@ -74,7 +74,7 @@ export function PersonPage({ id }: { id: string }) {
   const [viewer, setViewer] = useState<number | null>(null)
   const [dropping, setDropping] = useState(false)
   const p = db.persons.get(id)
-  useKey('e', useCallback(() => setDialog({ type: 'identity' }), []), !dialog && viewer === null && !!p)
+  useKey('e', useCallback(() => setDialog({ type: 'identity' }), []), !dialog && viewer === null && !!p && !editor.readOnly)
 
   const data = useMemo(() => {
     if (!p) return null
@@ -193,7 +193,7 @@ export function PersonPage({ id }: { id: string }) {
                 <EditIcon onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', event: p.birth })} title="Modifier" />
               </div>
             ) : (
-              <button type="button" className="linklike small" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', defaultTag: 'BIRT' })}>
+              <button type="button" className="linklike small edit-only" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', defaultTag: 'BIRT' })}>
                 + Ajouter la naissance
               </button>
             )}
@@ -205,7 +205,7 @@ export function PersonPage({ id }: { id: string }) {
                 <EditIcon onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', event: p.death })} title="Modifier" />
               </div>
             ) : (
-              <button type="button" className="linklike small" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', defaultTag: 'DEAT' })}>
+              <button type="button" className="linklike small edit-only" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', defaultTag: 'DEAT' })}>
                 + Ajouter le décès
               </button>
             )}
@@ -247,7 +247,7 @@ export function PersonPage({ id }: { id: string }) {
           ) : (
             <button
               type="button"
-              className="btn"
+              className="btn edit-only"
               onClick={() => editor.apply(`${fullName(p)} défini(e) comme Sosa 1`, (d) => setSosaRoot(d, p.id))}
               title="Faire partir de cette personne la numérotation Sosa (ascendance, carte). Le choix est enregistré dans l’arbre."
             >
@@ -259,13 +259,13 @@ export function PersonPage({ id }: { id: string }) {
               Parcours
             </a>
           )}
-          <button type="button" className="btn" onClick={() => setDialog({ type: 'act' })} title="Naissance, mariage ou décès : l’événement, les parents, les témoins, la source et l’image en une fois">
+          <button type="button" className="btn edit-only" onClick={() => setDialog({ type: 'act' })} title="Naissance, mariage ou décès : l’événement, les parents, les témoins, la source et l’image en une fois">
             <Icon name="edit" size={16} /> Saisir un acte
           </button>
-          <button type="button" className="btn" onClick={() => setDialog({ type: 'merge' })} title="Une autre fiche désigne la même personne">
+          <button type="button" className="btn edit-only" onClick={() => setDialog({ type: 'merge' })} title="Une autre fiche désigne la même personne">
             Fusionner…
           </button>
-          <button type="button" className="btn" onClick={() => confirmDeletePerson(editor, p, relative?.id)} title="Supprimer cette personne" aria-label="Supprimer cette personne">
+          <button type="button" className="btn edit-only" onClick={() => confirmDeletePerson(editor, p, relative?.id)} title="Supprimer cette personne" aria-label="Supprimer cette personne">
             <Icon name="trash" size={16} />
           </button>
         </nav>
@@ -278,11 +278,15 @@ export function PersonPage({ id }: { id: string }) {
           <div className="chips two">
             {parents.father ? (
               <RelChip p={parents.father} hint={parentKind} title="Détacher ce père" onUnlink={() => unlinkParent(parents.father!)} />
+            ) : editor.readOnly ? (
+              <div className="chip chip-empty">Père inconnu</div>
             ) : (
               <AddButton onClick={() => setDialog({ type: 'add', relation: 'father' })}>Ajouter le père</AddButton>
             )}
             {parents.mother ? (
               <RelChip p={parents.mother} hint={parentKind} title="Détacher cette mère" onUnlink={() => unlinkParent(parents.mother!)} />
+            ) : editor.readOnly ? (
+              <div className="chip chip-empty">Mère inconnue</div>
             ) : (
               <AddButton onClick={() => setDialog({ type: 'add', relation: 'mother' })}>Ajouter la mère</AddButton>
             )}
@@ -296,7 +300,7 @@ export function PersonPage({ id }: { id: string }) {
               ) : null}
               <button
                 type="button"
-                className="linklike"
+                className="linklike edit-only"
                 onClick={() =>
                   setDialog({ type: 'event', owner: parentFam.node, kind: 'FAM', event: parentFam.marriage, defaultTag: 'MARR' })
                 }
@@ -330,6 +334,7 @@ export function PersonPage({ id }: { id: string }) {
                 />
               )
             })}
+            {editor.readOnly && !siblings.length && <span className="muted small">Aucun connu.</span>}
             <AddButton onClick={() => setDialog({ type: 'add', relation: 'sibling' })}>Frère / sœur</AddButton>
           </div>
 
@@ -411,7 +416,7 @@ export function PersonPage({ id }: { id: string }) {
           <section className="card">
             <div className="card-head">
               <h2>Parcours professionnel</h2>
-              <button type="button" className="btn small" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', defaultTag: 'OCCU' })}>
+              <button type="button" className="btn small edit-only" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', defaultTag: 'OCCU' })}>
                 + Profession
               </button>
             </div>
@@ -454,7 +459,7 @@ export function PersonPage({ id }: { id: string }) {
         <section className="card">
           <div className="card-head">
             <h2>Chronologie</h2>
-            <button type="button" className="btn small" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI' })}>
+            <button type="button" className="btn small edit-only" onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI' })}>
               + Événement
             </button>
           </div>
@@ -569,7 +574,7 @@ export function PersonPage({ id }: { id: string }) {
         <section className="card">
           <div className="card-head">
             <h2>Notes</h2>
-            <button type="button" className="btn small" onClick={() => setDialog({ type: 'notes' })}>
+            <button type="button" className="btn small edit-only" onClick={() => setDialog({ type: 'notes' })}>
               {p.notes.length ? 'Modifier' : '+ Note'}
             </button>
           </div>
@@ -580,7 +585,7 @@ export function PersonPage({ id }: { id: string }) {
         <section className="card">
           <div className="card-head">
             <h2>Sources</h2>
-            <button type="button" className="btn small" onClick={() => setDialog({ type: 'citations' })}>
+            <button type="button" className="btn small edit-only" onClick={() => setDialog({ type: 'citations' })}>
               {p.citations.length ? 'Modifier' : '+ Source'}
             </button>
           </div>
@@ -590,7 +595,7 @@ export function PersonPage({ id }: { id: string }) {
         <section
           className={`card media-card ${dropping ? 'dropping' : ''}`}
           onDragOver={(e) => {
-            if (e.dataTransfer.types.includes('Files')) {
+            if (!editor.readOnly && e.dataTransfer.types.includes('Files')) {
               e.preventDefault()
               setDropping(true)
             }
@@ -599,12 +604,12 @@ export function PersonPage({ id }: { id: string }) {
           onDrop={(e) => {
             e.preventDefault()
             setDropping(false)
-            if (e.dataTransfer.files.length) setDialog({ type: 'media', files: [...e.dataTransfer.files] })
+            if (e.dataTransfer.files.length && !editor.readOnly) setDialog({ type: 'media', files: [...e.dataTransfer.files] })
           }}
         >
           <div className="card-head">
             <h2>Médias {gallery.length > 0 && <span className="muted">({gallery.length})</span>}</h2>
-            <button type="button" className="btn small" onClick={() => setDialog({ type: 'media' })}>
+            <button type="button" className="btn small edit-only" onClick={() => setDialog({ type: 'media' })}>
               + Photo / document
             </button>
           </div>
@@ -615,7 +620,7 @@ export function PersonPage({ id }: { id: string }) {
               ))}
             </div>
           ) : (
-            <p className="muted small">Glissez ici des photos, scans d’actes ou PDF.</p>
+            <p className="muted small">{editor.readOnly ? 'Aucun média.' : 'Glissez ici des photos, scans d’actes ou PDF.'}</p>
           )}
         </section>
       </div>

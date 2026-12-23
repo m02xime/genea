@@ -175,7 +175,7 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
       const box = document.createElement('div')
       box.innerHTML = html
       const move = box.appendChild(document.createElement('button'))
-      move.className = 'linklike small'
+      move.className = 'linklike small edit-only'
       move.textContent = 'Mal placé ? Déplacer à la main'
       move.onclick = () => setPlacing(p.key)
       return box
@@ -345,7 +345,7 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
                 <span key={p.key} className="not-found">
                   <a href={href('lieux', p.key)}>{p.key}</a>
                   {!routes && (
-                    <button className="linklike small" onClick={() => setPlacing(p.key)}>
+                    <button className="linklike small edit-only" onClick={() => setPlacing(p.key)}>
                       placer à la main
                     </button>
                   )}

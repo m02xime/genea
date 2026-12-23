@@ -1,7 +1,7 @@
 // Copie de l'arbre à donner : les personnes sans doute vivantes n'y sont plus que des cases anonymes.
 
 import { PRIVATE_TAGS } from './journal'
-import type { Database } from './model'
+import { normalize, type Database } from './model'
 import { child, children, makeNode, type GNode } from './parse'
 import { lifeStatus } from './period'
 
@@ -15,12 +15,50 @@ export function isHidden(db: Database, id: string | undefined): boolean {
   return !!p && lifeStatus(db, p) !== 'mort'
 }
 
+/** Champs qui ne racontent rien : le nom d'une autre personne, une date, un lieu, un chemin de fichier. */
+const PLAIN = new Set(['NAME', 'GIVN', 'SURN', 'DATE', 'PLAC', 'FILE', 'FORM', 'LATI', 'LONG', 'SEX', 'LANG', 'MIME', 'MEDI'])
+const MAX_WORDS = 8
+
+/** Remplace dans un texte les noms complets des personnes masquées (« Paul Martin », « MARTIN Paul Louis »). */
+export function nameShield(names: { given: string; surname: string }[]): (text: string) => string {
+  const words = (s: string) => normalize(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const keys = new Set<string>()
+  for (const n of names) {
+    const given = words(n.given), surname = words(n.surname)
+    if (!given.length || !surname.length) continue
+    // Le premier prénom suffit, suivi ou non des autres
+    for (let i = 1; i <= given.length; i++) {
+      const g = given.slice(0, i)
+      keys.add([...g, ...surname].join(' ')).add([...surname, ...g].join(' '))
+    }
+  }
+  if (!keys.size) return (text) => text
+  return (text) => {
+    const found = [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((m) => ({ at: m.index, end: m.index + m[0].length, word: normalize(m[0]) }))
+    let out = '', last = 0
+    for (let i = 0; i < found.length; i++) {
+      let n = Math.min(MAX_WORDS, found.length - i)
+      while (n > 1 && !keys.has(found.slice(i, i + n).map((w) => w.word).join(' '))) n--
+      if (n < 2) continue
+      out += text.slice(last, found[i].at) + 'personne vivante'
+      last = found[i + n - 1].end
+      i += n - 1
+    }
+    return last ? out + text.slice(last) : text
+  }
+}
+
 /** Copie sans les personnes vivantes, ni les notes, sources et documents qui ne servaient qu'à elles. */
 export function withoutLiving(db: Database): { roots: GNode[]; hidden: number } {
   const hidden = new Set([...db.persons.keys()].filter((id) => isHidden(db, id)))
+  const shield = nameShield([...hidden].map((id) => db.persons.get(id)!))
   // Une relation (parrain, témoin…) vers une personne masquée disparaît, où qu'elle soit écrite
   const strip = (n: GNode): GNode => {
     n.children = n.children.filter((c) => !(['ASSO', '_ASSO', 'ALIA', '_WITN'].includes(c.tag) && c.pointer && hidden.has(c.pointer)))
+    // Les coordonnées de qui a établi le fichier ne partent pas avec lui
+    if (n.tag === 'SUBM') n.children = n.children.filter((c) => c.tag === 'NAME')
+    // Un nom cité dans une note, une transcription ou un titre
+    if (n.value && !n.pointer && !PLAIN.has(n.tag)) n.value = shield(n.value)
     n.children.forEach(strip)
     return n
   }
