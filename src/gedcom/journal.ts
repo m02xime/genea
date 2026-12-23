@@ -2,7 +2,7 @@
 // Il est rangé dans l'arbre lui-même (enregistrements « _RECH », ignorés par les autres logiciels) :
 // il suit ainsi l'annulation, la synchronisation et l'export. Une mise à jour depuis un fichier le conserve.
 
-import { insertRoot, removeRoot, setSub } from './edit'
+import { freshXref, insertRoot, removeRoot, setSub } from './edit'
 import { splitPlace, normalize, type Database } from './model'
 import { child, children, isV7, makeNode, val, type GNode } from './parse'
 import { escapeAt, textOf } from './text'
@@ -77,8 +77,7 @@ export function writeReading(db: Database, r: Reading) {
   const esc = (s: string) => escapeAt(s.trim())
   let node = r.id ? db.roots.find((x) => x.xref === r.id) : undefined
   if (!node) {
-    const max = Math.max(0, ...db.roots.map((x) => Number(/^@RECH(\d+)@$/.exec(x.xref ?? '')?.[1] ?? 0)))
-    node = makeNode(0, JOURNAL_TAG, '', [], `@RECH${max + 1}@`)
+    node = makeNode(0, JOURNAL_TAG, '', [], freshXref(db, 'RECH'))
     insertRoot(db, node)
   }
   setSub(node, '_KIND', r.kind)

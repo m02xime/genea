@@ -247,7 +247,7 @@ export function PersonPage({ id }: { id: string }) {
           ) : (
             <button
               type="button"
-              className="btn edit-only"
+              className="btn edit-only direct-only"
               onClick={() => editor.apply(`${fullName(p)} défini(e) comme Sosa 1`, (d) => setSosaRoot(d, p.id))}
               title="Faire partir de cette personne la numérotation Sosa (ascendance, carte). Le choix est enregistré dans l’arbre."
             >

@@ -86,7 +86,7 @@ export async function renameLocalTree(id: string, name: string) {
 export async function deleteLocalTree(id: string) {
   await tx(TREES, 'readwrite', (s) => s.delete(id))
   await clearMedia(id)
-  await tx(LEGACY_FILES, 'readwrite', (s) => s.delete(versionsKey(id))).catch(() => undefined)
+  await tx(LEGACY_FILES, 'readwrite', (s) => (s.delete(baseKey(id)), s.delete(versionsKey(id)))).catch(() => undefined)
   for (const k of ['last', 'dirty', 'cloud', 'recent', 'saved', 'fav', 'favAt', 'checksOk', 'gapsOk']) setPref(`${k}:${id}`, null)
 }
 
@@ -103,6 +103,12 @@ export interface TreeVersion {
 
 const MAX_VERSIONS = 20
 const versionsKey = (id: string) => `versions:${id}`
+const baseKey = (id: string) => `base:${id}`
+
+/** Texte en ligne dont part le brouillon d'un contributeur. */
+export const putBase = (id: string, text: string) => tx(LEGACY_FILES, 'readwrite', (s) => s.put(gzipSync(strToU8(text)), baseKey(id)))
+export const getBase = (id: string) =>
+  tx<Uint8Array | undefined>(LEGACY_FILES, 'readonly', (s) => s.get(baseKey(id))).then((v) => v && strFromU8(gunzipSync(v))).catch(() => undefined)
 
 export const listVersions = (id: string) =>
   tx<TreeVersion[] | undefined>(LEGACY_FILES, 'readonly', (s) => s.get(versionsKey(id))).then((v) => v ?? []).catch(() => [] as TreeVersion[])
@@ -117,7 +123,7 @@ export async function addVersion(id: string, label: string, text: string, person
 /** Oublie les versions précédentes et les documents gardés sur cet appareil (droit devenu restreint : ils montrent les personnes vivantes). */
 export async function forgetPast(id: string) {
   await clearMedia(id)
-  await tx(LEGACY_FILES, 'readwrite', (s) => s.delete(versionsKey(id))).catch(() => undefined)
+  await tx(LEGACY_FILES, 'readwrite', (s) => (s.delete(baseKey(id)), s.delete(versionsKey(id)))).catch(() => undefined)
 }
 
 export const versionText = (v: TreeVersion) => strFromU8(gunzipSync(v.gz))

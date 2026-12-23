@@ -18,6 +18,8 @@ export interface TreeSummary {
   can_export: boolean
   /** des personnes au droit restreint attendent une copie masquée à jour */
   copy_stale: boolean
+  /** propositions de contributeurs à relire (absent si la base ne les connaît pas encore) */
+  proposals?: number
 }
 
 export interface TreeRecord extends TreeSummary {
@@ -30,14 +32,14 @@ export class ConflictError extends Error {
   }
 }
 
-function client() {
+export function client() {
   if (!supabase) throw new Error('Mode en ligne non configuré')
   return supabase
 }
 
 const SUMMARY = 'id, owner, owner_email, name, person_count, version, updated_at'
 
-const fail = (error: { message: string } | null) => {
+export const fail = (error: { message: string } | null) => {
   if (error) throw new Error(frenchError(error))
 }
 
@@ -52,6 +54,9 @@ async function requireSession() {
 
 /** La base en ligne n'a pas encore les droits par personne (supabase/schema.sql pas réexécuté) : tout invité peut modifier, comme avant. */
 const isOldBase = (error: { code?: string } | null) => ['PGRST202', 'PGRST204', '42703', '42883'].includes(error?.code ?? '')
+
+/** Table absente : base pas encore mise à jour. */
+export const isMissing = (error: { code?: string } | null) => isOldBase(error) || ['PGRST205', '42P01'].includes(error?.code ?? '')
 
 async function withRole<T extends { owner: string }>(row: T): Promise<T & Pick<TreeSummary, 'role' | 'can_export' | 'copy_stale'>> {
   const { data } = await client().auth.getSession()
@@ -146,6 +151,12 @@ export async function deleteTree(ownerId: string, id: string) {
   const folder = `${ownerId}/${id}/medias`
   const { data: files } = await client().storage.from('media').list(folder, { limit: 1000 })
   if (files?.length) await client().storage.from('media').remove(files.map((f) => `${folder}/${f.name}`))
+  const aside = `${ownerId}/${id}/propositions`
+  const { data: authors } = await client().storage.from('media').list(aside, { limit: 1000 })
+  for (const a of authors ?? []) {
+    const { data: sent } = await client().storage.from('media').list(`${aside}/${a.name}/medias`, { limit: 1000 })
+    if (sent?.length) await client().storage.from('media').remove(sent.map((f) => `${aside}/${a.name}/medias/${f.name}`))
+  }
   const { error } = await client().from('trees').delete().eq('id', id)
   fail(error)
 }
@@ -173,15 +184,18 @@ export async function listMembers(treeId: string): Promise<{ members: Member[]; 
   return { members: (data ?? []).map((m) => ({ ...m, role: 'editor', can_export: true, seen_at: null })), oldBase: true }
 }
 
+const OLD_RIGHTS = 'Ce droit demande la mise à jour de la base en ligne (voir DEPLOIEMENT.md).'
+
 /** Donne accès à l'arbre au compte de cette adresse, existant ou futur. Réservé au propriétaire. */
 export async function addMember(treeId: string, email: string, role: GuestRole, canExport: boolean) {
   const row = { tree_id: treeId, email: email.trim().toLowerCase() }
   let { error } = await client().from('tree_members').insert({ ...row, role, can_export: canExport })
   // Sur une base sans les droits, toute invitation donne le droit de modifier : jamais à la place d'un autre
   if (isOldBase(error)) {
-    if (role !== 'editor') throw new Error('Ce droit demande la mise à jour de la base en ligne (voir DEPLOIEMENT.md).')
+    if (role !== 'editor') throw new Error(OLD_RIGHTS)
     ;({ error } = await client().from('tree_members').insert(row))
   }
+  if (error?.code === '23514') throw new Error(OLD_RIGHTS)
   if (error?.code === '23505') throw new Error('Cette personne a déjà accès à l’arbre.')
   fail(error)
 }
@@ -189,6 +203,7 @@ export async function addMember(treeId: string, email: string, role: GuestRole, 
 /** Change le droit d'une personne déjà invitée. Réservé au propriétaire. */
 export async function changeMember(treeId: string, email: string, change: { role?: GuestRole; can_export?: boolean }) {
   const { error } = await client().from('tree_members').update(change).eq('tree_id', treeId).eq('email', email)
+  if (error?.code === '23514') throw new Error(OLD_RIGHTS)
   fail(error)
 }
 

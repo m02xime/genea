@@ -51,13 +51,31 @@ export function setSub(parent: GNode, tag: string, value: string | undefined, be
 }
 
 export function nextId(db: Database, prefix: 'I' | 'F' | 'S' | 'N' | 'O'): string {
-  let max = 0
-  const re = new RegExp(`^@${prefix}(\\d+)@$`)
-  for (const r of db.roots) {
-    const m = r.xref && re.exec(r.xref)
-    if (m) max = Math.max(max, Number(m[1]))
+  return freshXref(db, prefix)
+}
+
+// Plusieurs contributeurs préparent leurs fiches en même temps : numéros tirés au hasard, au-delà de ceux qui se suivent
+const SCATTER = 1e8
+let scattered = false
+export const scatterIds = (on: boolean) => void (scattered = on)
+
+/** Premier identifiant libre après les autres (« @I13@ »). */
+export function freshXref(db: Database, prefix: string): string {
+  const used = new Set(db.roots.map((r) => r.xref))
+  if (scattered) {
+    for (;;) {
+      const id = `@${prefix}${SCATTER + Math.floor(Math.random() * 8 * SCATTER)}@`
+      if (!used.has(id)) return id
+    }
   }
-  return `@${prefix}${max + 1}@`
+  let n = 0
+  const re = new RegExp(`^@${prefix}(\\d+)@$`)
+  for (const id of used) {
+    const m = id && re.exec(id)
+    if (m && Number(m[1]) < SCATTER) n = Math.max(n, Number(m[1]))
+  }
+  while (used.has(`@${prefix}${++n}@`));
+  return `@${prefix}${n}@`
 }
 
 // ——— Notes et citations ———

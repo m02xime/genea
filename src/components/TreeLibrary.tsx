@@ -1,6 +1,6 @@
 // Bibliothèque d'arbres : ceux de cet appareil et ceux du compte en ligne, réunis dans une seule liste.
 
-import { GUEST_ROLES, isReadOnly, type Role } from '../cloud/access'
+import { canWrite, GUEST_ROLES, type Role } from '../cloud/access'
 import { frenchError } from '../cloud/errors'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { NewPersonInput } from '../gedcom/edit'
@@ -208,7 +208,7 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
   const leave = (e: Entry) =>
     run(e.key, async () => {
       if (!user?.email || !e.cloudId) return
-      const also = !e.localId ? '' : isReadOnly(e) ? '\nLa copie de cet appareil sera retirée aussi.' : '\nLa copie de cet appareil sera conservée, mais ne recevra plus les modifications.'
+      const also = !e.localId ? '' : !canWrite(e) ? '\nLa copie de cet appareil sera retirée aussi.' : '\nLa copie de cet appareil sera conservée, mais ne recevra plus les modifications.'
       if (!(await askConfirm(`Quitter « ${e.name} » ?`, { text: `Vous n’aurez plus accès à cet arbre partagé en ligne.${also}`, confirm: 'Quitter', danger: true }))) return
       await removeMember(e.cloudId, user.email)
       actions.cloudDeleted(e.cloudId)
@@ -243,6 +243,7 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
                       {GUEST_ROLES[e.role].label}
                     </span>
                   )}
+                  {!!e.cloud?.proposals && <span className="tree-badge on">{e.cloud.proposals} proposition{e.cloud.proposals > 1 ? 's' : ''} à valider</span>}
                   {current && <span className="tree-badge on">ouvert</span>}
                   {busy === e.key && <span className="tree-badge">…</span>}
                 </span>
@@ -252,7 +253,7 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
                   👥
                 </button>
               )}
-              {!isReadOnly(e) && (
+              {canWrite(e) && (
                 <button className="iconbtn" title="Renommer" aria-label={`Renommer « ${e.name} »`} disabled={!!busy} onClick={() => rename(e)}>
                   <Icon name="edit" />
                 </button>

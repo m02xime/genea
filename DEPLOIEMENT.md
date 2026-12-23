@@ -86,12 +86,17 @@ Avec un domaine personnel, l'ajouter aussi dans les *Redirect URLs* de Supabase.
   L'invitation vaut aussi pour une adresse qui n'a pas encore de compte : l'arbre apparaît à sa première connexion.
 - Chaque personne invitée a un droit, que le propriétaire peut changer à tout moment :
   - **Peut modifier** : lit et modifie l'arbre et ses médias ;
+  - **Peut proposer** (contributeur) : lit tout et prépare des modifications sur son appareil, puis les envoie avec le bouton « Proposer » ; elles n'entrent dans l'arbre qu'une fois validées ;
   - **Lecture seule** : lit tout, ne change rien ;
   - **Restreint** : lecture seule d'une copie sans les personnes vivantes, sans journal de recherche ni énigmes, et sans leurs documents.
 - Ces droits sont appliqués par la base, pas seulement par l'écran. La copie restreinte (table `tree_copies`) est refaite par l'application
   du propriétaire ou d'une personne qui peut modifier, après chaque enregistrement ; l'arbre complet n'est jamais envoyé à un droit restreint.
 - Les noms des vivants sont aussi masqués dans les notes (prénom et nom complets). Un surnom, un prénom seul ou un nom visible sur une image ne le sont pas : relire avant de partager.
 - « Export » décoché masque les boutons d'export et d'impression ; ce n'est pas une protection, ce qui s'affiche peut toujours être copié.
+- Propositions : le propriétaire et les personnes qui peuvent modifier voient « À valider » en haut de l'écran. Ils relisent chaque changement,
+  en retiennent tout ou partie, et peuvent répondre. L'arbre avant acceptation reste dans l'historique de l'appareil qui valide.
+  Un contributeur a au plus une proposition en attente par arbre : un nouvel envoi remplace la précédente. Ses documents attendent dans
+  `<propriétaire>/<arbre>/propositions/<contributeur>/…`, lisibles seulement par lui et ceux qui valident.
 - Seul le propriétaire invite, retire un accès ou supprime l'arbre. Une personne qui pouvait modifier garde sa copie locale après son départ ;
   pour les autres droits, l'arbre est retiré de l'appareil à la prochaine ouverture en ligne.
 - Les médias restent rangés chez le propriétaire (`<propriétaire>/<arbre>/medias/…`), y compris ceux ajoutés par un membre.
@@ -99,4 +104,4 @@ Avec un domaine personnel, l'ajouter aussi dans les *Redirect URLs* de Supabase.
 
 **Mise à jour d'une base existante** : réexécuter tout le fichier [`supabase/schema.sql`](supabase/schema.sql) dans **SQL Editor**
 (il peut être relancé sans risque). Les personnes déjà invitées gardent le droit de modifier. Tant que ce n'est pas fait, l'application
-fonctionne comme avant et ne propose que « Peut modifier ».
+fonctionne comme avant, sans les droits que la base ne connaît pas encore.
