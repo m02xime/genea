@@ -82,7 +82,7 @@ export function Checks({ treeId }: { treeId?: string }) {
                         </span>
                       </div>
                       {kind === 'doublons' && i.persons.length > 1 && (
-                        <button className="btn small primary" onClick={() => setMerging(i)}>
+                        <button className="btn small primary edit-only" onClick={() => setMerging(i)}>
                           Comparer et fusionner
                         </button>
                       )}

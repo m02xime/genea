@@ -2,6 +2,7 @@
 // Et la même ascendance en liste, par numéro Sosa.
 
 import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useEditor } from '../editor'
 import { ancestorLabel, branchOf, depthOf, generationOf, type Box } from '../gedcom/ascent'
 import { fullName, lifespan, parentsOf, unionsOf, type Database, type Person } from '../gedcom/model'
 import { sosaNumbers } from '../gedcom/sosa'
@@ -175,6 +176,7 @@ const press = (act: () => void) => ({
 
 export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
   const db = useDb()
+  const { readOnly } = useEditor()
   const [wanted, setWanted] = useState(() => Number(getPref('wheelGens')) || 6)
   const [chosen, setChosen] = useState<bigint>()
   const [adding, setAdding] = useState<{ child: Person; relation: 'father' | 'mother' } | null>(null)
@@ -212,7 +214,7 @@ export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
             setPref('wheelGens', String(g))
           }}
         />
-        <button className="btn" onClick={() => window.print()}>Imprimer</button>
+        <button className="btn export-only" onClick={() => window.print()}>Imprimer</button>
       </div>
       <BranchLegend hint="clic : voir la personne · double clic : centrer la roue sur elle">
         {known.length.toLocaleString('fr-FR')} place{s} connue{s} sur {(2 ** gens - 2).toLocaleString('fr-FR')}
@@ -258,9 +260,9 @@ export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
                 if (!near(k.box)) return null
                 if (k.missing) {
                   const relation = k.sosa % 2n ? 'mother' : 'father'
-                  const text = `Ajouter ${relation === 'mother' ? 'la mère' : 'le père'} de ${fullName(k.p)}`
+                  const text = readOnly ? (relation === 'mother' ? 'Mère inconnue' : 'Père inconnu') : `Ajouter ${relation === 'mother' ? 'la mère' : 'le père'} de ${fullName(k.p)}`
                   return (
-                    <g key={`${k.sosa}`} className="wheel-unknown" {...press(() => setAdding({ child: k.p, relation }))} aria-label={text}>
+                    <g key={`${k.sosa}`} className="wheel-unknown" {...(readOnly ? {} : press(() => setAdding({ child: k.p, relation })))} aria-label={text}>
                       <path className="wheel-cell" d={k.d} />
                       <Label s={k} legible={legible} />
                       <title>{text}</title>
@@ -328,7 +330,7 @@ export function AncestryList({ id, modes }: { id: string; modes: ReactNode }) {
           Ascendance de {root.given} <span className="surname">{root.surname}</span>
         </h1>
         {modes}
-        <button className="btn" onClick={() => window.print()}>Imprimer</button>
+        <button className="btn export-only" onClick={() => window.print()}>Imprimer</button>
         <a className="btn" href={href('fiche', root.id)}>Voir la fiche</a>
       </div>
       <p className="muted small">Un ancêtre présent par plusieurs lignées est cité une fois, sous son plus petit numéro.</p>

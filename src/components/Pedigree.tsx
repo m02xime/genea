@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEditor } from '../editor'
 import { ancestorLabel, boundsOf, depthOf, layoutAscent, type Cell } from '../gedcom/ascent'
 import { fullName, lifespan, otherParentsOf, parentsOf, siblingsOf, splitPlace, unionsOf, type Database, type Family, type Person } from '../gedcom/model'
 import { sosaNumbers, sosaRoot } from '../gedcom/sosa'
@@ -128,6 +129,7 @@ export function Pedigree({ id }: { id: string }) {
 /** Arbre d'ascendance de gauche à droite (numérotation Sosa-Stradonitz), dans un canevas. */
 function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
   const db = useDb()
+  const { readOnly } = useEditor()
   const [wanted, setWanted] = useState(() => Number(getPref('gens')) || 5)
   const [viewKey, setViewKey] = useState('sang')
   const [chosen, setChosen] = useState<string>()
@@ -236,8 +238,8 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
     const at = { left: c.x, top: c.y, width: c.w, height: c.h }
     if (c.kind === 'unknown') {
       const isMother = c.sosa % 2n === 1n
-      // Dans une famille recomposée, le parent absent n'est pas un parent de naissance : simple mention
-      if (c.gen === 1 && view.family) return <div key={c.key} className="tc-pill" style={at}>{isMother ? 'Mère inconnue' : 'Père inconnu'}</div>
+      // Lecture seule, ou famille recomposée (le parent absent n'est pas un parent de naissance) : simple mention
+      if (readOnly || (c.gen === 1 && view.family)) return <div key={c.key} className="tc-pill" style={at}>{isMother ? 'Mère inconnue' : 'Père inconnu'}</div>
       return (
         <button key={c.key} type="button" className="tc-pill" style={at} title={`Ajouter ${isMother ? 'la mère' : 'le père'} de ${fullName(c.p)}`} onClick={() => setAdding({ child: c.p, relation: isMother ? 'mother' : 'father' })}>
           + {isMother ? 'Mère' : 'Père'}
@@ -299,7 +301,7 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
           </button>
         </div>
         <GenSelect value={gens} most={most} onChange={setGens} />
-        <button className="btn" onClick={() => window.print()}>Imprimer</button>
+        <button className="btn export-only" onClick={() => window.print()}>Imprimer</button>
       </div>
       {views.length > 1 && (
         <div className="ped-views" role="radiogroup" aria-label="Famille affichée dans l’arbre">

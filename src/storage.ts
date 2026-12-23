@@ -114,6 +114,12 @@ export async function addVersion(id: string, label: string, text: string, person
   await tx(LEGACY_FILES, 'readwrite', (s) => s.put([next, ...list].slice(0, MAX_VERSIONS), versionsKey(id)))
 }
 
+/** Oublie les versions précédentes et les documents gardés sur cet appareil (droit devenu restreint : ils montrent les personnes vivantes). */
+export async function forgetPast(id: string) {
+  await clearMedia(id)
+  await tx(LEGACY_FILES, 'readwrite', (s) => s.delete(versionsKey(id))).catch(() => undefined)
+}
+
 export const versionText = (v: TreeVersion) => strFromU8(gunzipSync(v.gz))
 
 // ——— Médias : clé « <id arbre>::<chemin GEDCOM> » ———

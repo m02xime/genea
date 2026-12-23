@@ -1,5 +1,6 @@
 // Bibliothèque d'arbres : ceux de cet appareil et ceux du compte en ligne, réunis dans une seule liste.
 
+import { GUEST_ROLES, isReadOnly, type Role } from '../cloud/access'
 import { frenchError } from '../cloud/errors'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { NewPersonInput } from '../gedcom/edit'
@@ -35,6 +36,8 @@ interface Entry {
   cloudId?: string
   /** arbre du compte (chargé) : propriétaire et adresse du propriétaire */
   cloud?: TreeSummary
+  /** droit sur l'arbre du compte */
+  role?: Role
 }
 
 const when = (t: number) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(t))
@@ -138,7 +141,8 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
     const out: Entry[] = []
     const matched = new Set<string>()
     for (const t of local) {
-      const cloudId = readBinding(t.id)?.treeId
+      const binding = readBinding(t.id)
+      const cloudId = binding?.treeId
       const c = cloudId ? cloud?.find((x) => x.id === cloudId) : undefined
       if (c) matched.add(c.id)
       out.push({
@@ -150,10 +154,11 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
         // lié mais absent de la liste du compte (pas encore chargée, ou supprimé) : on garde l'information
         cloudId: c?.id ?? (cloud === null ? cloudId : undefined),
         cloud: c,
+        role: c?.role ?? binding?.role,
       })
     }
     for (const c of cloud ?? []) {
-      if (!matched.has(c.id)) out.push({ key: c.id, name: c.name, persons: c.person_count, updated: Date.parse(c.updated_at), cloudId: c.id, cloud: c })
+      if (!matched.has(c.id)) out.push({ key: c.id, name: c.name, persons: c.person_count, updated: Date.parse(c.updated_at), cloudId: c.id, cloud: c, role: c.role })
     }
     return out.sort((a, b) => b.updated - a.updated)
   }, [local, cloud])
@@ -203,7 +208,7 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
   const leave = (e: Entry) =>
     run(e.key, async () => {
       if (!user?.email || !e.cloudId) return
-      const also = e.localId ? '\nLa copie de cet appareil sera conservée, mais ne recevra plus les modifications.' : ''
+      const also = !e.localId ? '' : isReadOnly(e) ? '\nLa copie de cet appareil sera retirée aussi.' : '\nLa copie de cet appareil sera conservée, mais ne recevra plus les modifications.'
       if (!(await askConfirm(`Quitter « ${e.name} » ?`, { text: `Vous n’aurez plus accès à cet arbre partagé en ligne.${also}`, confirm: 'Quitter', danger: true }))) return
       await removeMember(e.cloudId, user.email)
       actions.cloudDeleted(e.cloudId)
@@ -229,8 +234,13 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
                   {e.localId && <span className="tree-badge" title="Disponible sur cet appareil, même hors connexion">💻 cet appareil</span>}
                   {e.cloudId && <span className="tree-badge" title="Enregistré dans votre compte">☁ en ligne</span>}
                   {sharedWithMe(e) && (
-                    <span className="tree-badge" title="Arbre d’un autre compte, partagé avec vous : vous pouvez le modifier">
+                    <span className="tree-badge" title="Arbre d’un autre compte, partagé avec vous">
                       👥 partagé par {e.cloud!.owner_email ?? 'un autre compte'}
+                    </span>
+                  )}
+                  {e.role && e.role !== 'owner' && (
+                    <span className="tree-badge" title={GUEST_ROLES[e.role].help}>
+                      {GUEST_ROLES[e.role].label}
                     </span>
                   )}
                   {current && <span className="tree-badge on">ouvert</span>}
@@ -242,9 +252,11 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
                   👥
                 </button>
               )}
-              <button className="iconbtn" title="Renommer" aria-label={`Renommer « ${e.name} »`} disabled={!!busy} onClick={() => rename(e)}>
-                <Icon name="edit" />
-              </button>
+              {!isReadOnly(e) && (
+                <button className="iconbtn" title="Renommer" aria-label={`Renommer « ${e.name} »`} disabled={!!busy} onClick={() => rename(e)}>
+                  <Icon name="edit" />
+                </button>
+              )}
               <Menu button={<Icon name="trash" />} label={`Supprimer « ${e.name} »…`} disabled={!!busy}>
                 {e.localId && <button onClick={() => removeLocal(e)}>Retirer de cet appareil</button>}
                 {e.cloudId && user && !sharedWithMe(e) && <button onClick={() => removeCloud(e)}>Supprimer du compte</button>}

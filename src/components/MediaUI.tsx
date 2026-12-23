@@ -340,7 +340,7 @@ export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[];
               Télécharger
             </a>
           ))}
-        <button className="btn small" onClick={() => onEdit(m)}>
+        <button className="btn small edit-only" onClick={() => onEdit(m)}>
           ✎ Modifier
         </button>
         <button className="iconbtn" onClick={onClose} title="Fermer (Échap)">

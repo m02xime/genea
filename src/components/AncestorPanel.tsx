@@ -78,8 +78,8 @@ export function AncestorPanel({ p, relation, sosa, branch, father, mother, onClo
         {onCenter && <button className="btn" onClick={onCenter}>{centerLabel}</button>}
         <a className="btn" href={href('descendance', p.id)}>Descendance</a>
         {root && root.id !== p.id && <a className="btn" href={href('parente', kinshipArg(root.id, p.id))}>Parenté</a>}
-        {!father && <button className="btn" onClick={() => onAdd('father')}>+ Père</button>}
-        {!mother && <button className="btn" onClick={() => onAdd('mother')}>+ Mère</button>}
+        {!father && <button className="btn edit-only" onClick={() => onAdd('father')}>+ Père</button>}
+        {!mother && <button className="btn edit-only" onClick={() => onAdd('mother')}>+ Mère</button>}
       </div>
       <button className="iconbtn" onClick={onClose} aria-label="Fermer"><Icon name="close" /></button>
     </aside>

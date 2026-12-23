@@ -84,11 +84,19 @@ Avec un domaine personnel, l'ajouter aussi dans les *Redirect URLs* de Supabase.
 
 - Le propriétaire invite d'autres personnes par adresse e-mail (menu 📂 → « 👥 Partager… », ou 👥 dans « Mes arbres »).
   L'invitation vaut aussi pour une adresse qui n'a pas encore de compte : l'arbre apparaît à sa première connexion.
-- Les personnes invitées peuvent consulter et modifier l'arbre et ses médias ; seul le propriétaire invite, retire un accès ou supprime l'arbre.
-  Un membre peut quitter l'arbre (il garde sa copie locale, qui n'est plus synchronisée).
+- Chaque personne invitée a un droit, que le propriétaire peut changer à tout moment :
+  - **Peut modifier** : lit et modifie l'arbre et ses médias ;
+  - **Lecture seule** : lit tout, ne change rien ;
+  - **Restreint** : lecture seule d'une copie sans les personnes vivantes, sans journal de recherche ni énigmes, et sans leurs documents.
+- Ces droits sont appliqués par la base, pas seulement par l'écran. La copie restreinte (table `tree_copies`) est refaite par l'application
+  du propriétaire ou d'une personne qui peut modifier, après chaque enregistrement ; l'arbre complet n'est jamais envoyé à un droit restreint.
+- Les noms des vivants sont aussi masqués dans les notes (prénom et nom complets). Un surnom, un prénom seul ou un nom visible sur une image ne le sont pas : relire avant de partager.
+- « Export » décoché masque les boutons d'export et d'impression ; ce n'est pas une protection, ce qui s'affiche peut toujours être copié.
+- Seul le propriétaire invite, retire un accès ou supprime l'arbre. Une personne qui pouvait modifier garde sa copie locale après son départ ;
+  pour les autres droits, l'arbre est retiré de l'appareil à la prochaine ouverture en ligne.
 - Les médias restent rangés chez le propriétaire (`<propriétaire>/<arbre>/medias/…`), y compris ceux ajoutés par un membre.
 - Deux personnes qui modifient l'arbre au même moment : la seconde à enregistrer voit le « Conflit » et choisit la version à garder.
 
-**Mise à jour d'une base existante** : réexécuter [`supabase/schema.sql`](supabase/schema.sql) dans **SQL Editor**
-(il peut être relancé sans risque) **avant** de déployer cette version de l'application : elle lit des colonnes
-(`owner_email`) et une table (`tree_members`) que l'ancien schéma n'a pas.
+**Mise à jour d'une base existante** : réexécuter tout le fichier [`supabase/schema.sql`](supabase/schema.sql) dans **SQL Editor**
+(il peut être relancé sans risque). Les personnes déjà invitées gardent le droit de modifier. Tant que ce n'est pas fait, l'application
+fonctionne comme avant et ne propose que « Peut modifier ».

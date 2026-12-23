@@ -154,3 +154,172 @@ create policy "Ajouter ses médias" on storage.objects
 drop policy if exists "Remplacer ses médias" on storage.objects;
 create policy "Remplacer ses médias" on storage.objects
   for update using (bucket_id = 'media' and ((storage.foldername(name))[1] = auth.uid()::text or public.can_access_media(name)));
+
+-- ——— Droits de chaque personne invitée ———
+-- editor : lit et modifie · reader : lit seulement · restricted : lit une copie où les personnes vivantes sont masquées
+-- Ce bloc peut être exécuté sur une base existante : les personnes déjà invitées gardent le droit de modifier.
+
+alter table public.tree_members add column if not exists role text not null default 'editor';
+alter table public.tree_members drop constraint if exists tree_members_role;
+alter table public.tree_members add constraint tree_members_role check (role in ('editor', 'reader', 'restricted'));
+-- Boutons de téléchargement proposés ou non par l'application
+alter table public.tree_members add column if not exists can_export boolean not null default true;
+-- Dernière ouverture de l'arbre par cette personne
+alter table public.tree_members add column if not exists seen_at timestamptz;
+
+-- Copie sans les personnes vivantes, préparée par l'application du propriétaire ou d'une personne qui peut modifier.
+-- Aucune règle d'accès direct : elle ne se lit et ne s'écrit que par les fonctions ci-dessous.
+create table if not exists public.tree_copies (
+  tree_id uuid primary key references public.trees (id) on delete cascade,
+  -- version de l'arbre dont elle est tirée
+  version integer not null,
+  gedcom text not null,
+  person_count integer not null default 0,
+  -- documents encore cités dans la copie, les seuls ouverts à une personne au droit restreint
+  files text[] not null default '{}',
+  updated_at timestamptz not null default now()
+);
+alter table public.tree_copies enable row level security;
+
+create or replace function public.tree_role(t uuid) returns text
+language sql stable security definer set search_path = public as $$
+  select case when auth.uid() is null then null else coalesce(
+    (select 'owner' from public.trees where id = t and owner = auth.uid()),
+    (select role from public.tree_members where tree_id = t and email = public.my_email())
+  ) end
+$$;
+
+-- Accès à l'arbre complet : un droit restreint n'en fait pas partie
+create or replace function public.can_access_tree(t uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(public.tree_role(t) in ('owner', 'editor', 'reader'), false)
+$$;
+
+create or replace function public.can_edit_tree(t uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(public.tree_role(t) in ('owner', 'editor'), false)
+$$;
+
+drop policy if exists "Modifier ses arbres" on public.trees;
+create policy "Modifier ses arbres" on public.trees
+  for update using (owner = auth.uid() or public.can_edit_tree(id)) with check (owner = auth.uid() or public.can_edit_tree(id));
+
+-- Qui ne peut que lire ne voit pas les adresses des autres invités
+drop policy if exists "Voir les membres" on public.tree_members;
+create policy "Voir les membres" on public.tree_members
+  for select using (public.can_edit_tree(tree_id) or (auth.uid() is not null and email = public.my_email()));
+
+drop policy if exists "Changer un droit" on public.tree_members;
+create policy "Changer un droit" on public.tree_members
+  for update using (public.is_tree_owner(tree_id)) with check (public.is_tree_owner(tree_id));
+
+-- Arbre auquel appartient un fichier : chemin <propriétaire>/<arbre>/…
+create or replace function public.tree_of_media(path text) returns uuid
+language plpgsql stable security definer set search_path = public as $$
+declare
+  parts text[] := string_to_array(path, '/');
+begin
+  if parts[2] is null or parts[2] !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    return null;
+  end if;
+  return (select id from public.trees where id = parts[2]::uuid and owner::text = parts[1]);
+end
+$$;
+
+create or replace function public.can_access_media(path text) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+declare
+  t uuid := public.tree_of_media(path);
+  r text := public.tree_role(t);
+begin
+  if r = 'restricted' then
+    return exists (
+      select 1 from public.tree_copies c
+      where c.tree_id = t and array_to_string((string_to_array(path, '/'))[3:], '/') = any (c.files)
+    );
+  end if;
+  return coalesce(r in ('owner', 'editor', 'reader'), false);
+end
+$$;
+
+drop policy if exists "Ajouter ses médias" on storage.objects;
+create policy "Ajouter ses médias" on storage.objects
+  for insert with check (bucket_id = 'media' and ((storage.foldername(name))[1] = auth.uid()::text or public.can_edit_tree(public.tree_of_media(name))));
+
+drop policy if exists "Remplacer ses médias" on storage.objects;
+create policy "Remplacer ses médias" on storage.objects
+  for update using (bucket_id = 'media' and ((storage.foldername(name))[1] = auth.uid()::text or public.can_edit_tree(public.tree_of_media(name))));
+
+-- Arbres ouverts à l'utilisateur (ou un seul), avec son droit sur chacun
+create or replace function public.tree_list(t uuid default null)
+returns table (
+  id uuid, owner uuid, owner_email text, name text, person_count integer, version integer, updated_at timestamptz,
+  role text, can_export boolean, copy_stale boolean
+)
+language sql stable security definer set search_path = public as $$
+  select a.id, a.owner, a.owner_email, a.name,
+    case when a.role = 'restricted' then coalesce(c.person_count, 0) else a.person_count end,
+    case when a.role = 'restricted' then coalesce(c.version, 0) else a.version end,
+    case when a.role = 'restricted' then coalesce(c.updated_at, a.updated_at) else a.updated_at end,
+    a.role,
+    a.role in ('owner', 'editor') or a.can_export,
+    -- copie à refaire par qui voit l'arbre complet et peut l'écrire
+    a.role in ('owner', 'editor') and c.version is distinct from a.version
+      and exists (select 1 from public.tree_members r where r.tree_id = a.id and r.role = 'restricted')
+  from (
+    select x.id, x.owner, x.owner_email, x.name, x.person_count, x.version, x.updated_at, 'owner'::text as role, true as can_export
+    from public.trees x where x.owner = auth.uid()
+    union all
+    select x.id, x.owner, x.owner_email, x.name, x.person_count, x.version, x.updated_at, m.role, m.can_export
+    from public.tree_members m join public.trees x on x.id = m.tree_id
+    where auth.uid() is not null and m.email = public.my_email() and x.owner <> auth.uid()
+  ) a
+  left join public.tree_copies c on c.tree_id = a.id
+  where t is null or a.id = t
+  order by 7 desc
+$$;
+
+-- Texte de l'arbre : l'original, ou la copie masquée pour un droit restreint. Rien si l'arbre n'est pas ouvert à l'utilisateur.
+create or replace function public.open_tree(t uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  r text := public.tree_role(t);
+  body text;
+  info jsonb;
+begin
+  if r is null then return null; end if;
+  -- L'arbre ne change pas entre la lecture de sa version et celle de son texte
+  perform 1 from public.trees where id = t for share;
+  update public.tree_members set seen_at = now() where tree_id = t and email = public.my_email();
+  if r = 'restricted' then
+    select gedcom into body from public.tree_copies where tree_id = t;
+  else
+    select gedcom into body from public.trees where id = t;
+  end if;
+  select to_jsonb(l) into info from public.tree_list(t) l;
+  return info || jsonb_build_object('gedcom', body);
+end
+$$;
+
+-- Dépose la copie masquée de la version `v`. Ignorée si l'arbre a changé entre-temps.
+create or replace function public.put_tree_copy(t uuid, v integer, body text, persons integer, documents text[]) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.can_edit_tree(t) then
+    raise exception 'permission denied' using errcode = '42501';
+  end if;
+  perform 1 from public.trees where id = t and version = v for share;
+  if not found then return false; end if;
+  insert into public.tree_copies (tree_id, version, gedcom, person_count, files)
+  values (t, v, body, persons, coalesce(documents, '{}'))
+  on conflict (tree_id) do update
+    set version = excluded.version, gedcom = excluded.gedcom, person_count = excluded.person_count, files = excluded.files, updated_at = now();
+  return true;
+end
+$$;
+
+revoke all on public.tree_copies from anon, authenticated;
+revoke execute on function public.tree_list(uuid), public.open_tree(uuid), public.put_tree_copy(uuid, integer, text, integer, text[]) from public, anon;
+grant execute on function public.tree_list(uuid), public.open_tree(uuid), public.put_tree_copy(uuid, integer, text, integer, text[]) to authenticated;
+-- L'application voit les nouvelles colonnes et fonctions tout de suite
+notify pgrst, 'reload schema';

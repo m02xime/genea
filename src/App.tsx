@@ -25,6 +25,7 @@ import { ThemeDialog } from './components/ThemeDialog'
 import { Occupations } from './components/Occupations'
 import { applyAppearance, loadAppearance, sameAppearance, saveAppearance, type Appearance } from './theme'
 import { pullAppearance, pushAppearance } from './cloud/appearance'
+import { GUEST_ROLES, isReadOnly } from './cloud/access'
 import { frenchError } from './cloud/errors'
 import { NewTreeDialog, TreeLibrary, type LibraryActions } from './components/TreeLibrary'
 import { DbContext, Empty } from './components/common'
@@ -47,7 +48,7 @@ import { useAuth } from './cloud/auth'
 import { AccountMenu, ConflictDialog, LoginDialog, PublishDialog, ShareDialog } from './cloud/CloudUI'
 import { cloudEnabled } from './cloud/supabase'
 import { FavoritesProvider } from './favorites'
-import { hashText, ownerOf, readBinding, useCloudSync, writeBinding } from './cloud/sync'
+import { bindingOf, ownerOf, readBinding, useCloudSync, writeBinding } from './cloud/sync'
 import { getTree as getCloudTree, renameTree as renameCloudTree } from './cloud/trees'
 
 // La carte (et sa bibliothèque) n'est téléchargée que si l'on s'en sert
@@ -124,7 +125,7 @@ export function App() {
   // Export : on propose le .zip seulement si des médias sont stockés dans le navigateur
   const startExport = async () => {
     const n = await editor.countLocalMedia()
-    if (n) setExportChoice(n)
+    if (n && editor.canExport) setExportChoice(n)
     else editor.exportFile('ged')
   }
 
@@ -175,7 +176,14 @@ export function App() {
     },
     [activate],
   )
-  const sync = useCloudSync({ db, user, treeId: tree?.id ?? null, replaceText, toast: editor.toast })
+  // Accès retiré par le propriétaire : l'arbre quitte l'appareil, l'accueil dit pourquoi
+  const removeRef = useRef<(localId: string) => Promise<void>>()
+  const onRevoked = useCallback(async (localId: string) => {
+    const name = treeRef.current?.name
+    await removeRef.current?.(localId)
+    setError(`« ${name} » n’est plus partagé avec vous : il a été retiré de cet appareil.`)
+  }, [])
+  const sync = useCloudSync({ db, user, treeId: tree?.id ?? null, replaceText, onRevoked, toast: editor.toast })
 
   // Le même arbre modifié dans un autre onglet : on reprend sa version, sinon le prochain enregistrement l'écraserait.
   // (Un arbre synchronisé a déjà sa propre détection de conflit.)
@@ -269,7 +277,7 @@ export function App() {
     const t = await getCloudTree(cloudId)
     const rec: StoredTree = { id: newTreeId(), name: t.name, text: t.gedcom, encoding: 'UTF-8', savedAt: Date.now(), persons: t.person_count }
     await putLocalTree(rec)
-    writeBinding(rec.id, { treeId: t.id, ownerId: t.owner, ownerEmail: t.owner_email, name: t.name, version: t.version, syncedHash: hashText(t.gedcom) })
+    writeBinding(rec.id, bindingOf(t, t.gedcom))
     await activate(rec, ['accueil'])
   }
 
@@ -285,7 +293,7 @@ export function App() {
 
   const renameLocal = async (localId: string, name: string) => {
     const b = readBinding(localId)
-    if (b) {
+    if (b && !isReadOnly(b)) {
       await renameCloudTree(b.treeId, name).catch(() => undefined)
       if (localId === treeRef.current?.id) sync.rename(name)
       else writeBinding(localId, { ...b, name })
@@ -314,6 +322,8 @@ export function App() {
     refreshLibrary()
   }
 
+  removeRef.current = removeLocal
+
   const libraryActions: LibraryActions = {
     openLocal: openLocalTree,
     openCloud: openCloudTree,
@@ -323,8 +333,11 @@ export function App() {
     removeLocal,
     cloudDeleted: (cloudId) => {
       for (const t of library) {
-        if (readBinding(t.id)?.treeId !== cloudId) continue
-        if (t.id === treeRef.current?.id) sync.unbind()
+        const b = readBinding(t.id)
+        if (b?.treeId !== cloudId) continue
+        // Une copie en lecture seule n'a pas à rester après le départ
+        if (isReadOnly(b)) removeLocal(t.id)
+        else if (t.id === treeRef.current?.id) sync.unbind()
         else writeBinding(t.id, null)
       }
       refreshLibrary()
@@ -437,7 +450,8 @@ export function App() {
       const f = e.dataTransfer?.files[0]
       if (e.defaultPrevented || !isTreeFile(f)) return
       e.preventDefault()
-      setReimport({ file: f })
+      if (editor.readOnly) addTreeFile(f!)
+      else setReimport({ file: f })
     }
     window.addEventListener('dragover', over)
     window.addEventListener('drop', drop)
@@ -445,7 +459,7 @@ export function App() {
       window.removeEventListener('dragover', over)
       window.removeEventListener('drop', drop)
     }
-  }, [db])
+  }, [db, editor.readOnly]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Raccourcis clavier
   useEffect(() => {
@@ -478,7 +492,7 @@ export function App() {
         p: () => parents?.father && go(route.view === 'accueil' ? 'fiche' : route.view, parents.father.id),
         m: () => parents?.mother && go(route.view === 'accueil' ? 'fiche' : route.view, parents.mother.id),
         h: () => go('accueil'),
-        n: () => setAdding(true),
+        n: () => !editor.readOnly && setAdding(true),
         l: () => {
           setListOpen(true)
           setTimeout(() => document.getElementById('sidebar-filter')?.focus(), 50)
@@ -607,9 +621,9 @@ export function App() {
     })
     if (ok) editor.exportFile('public')
   }
-  const commands: Command[] = [
-    { label: 'Nouvelle personne', words: 'ajouter créer', icon: 'plus', run: () => setAdding(true) },
-    { label: 'Saisir un acte', words: 'naissance mariage décès baptême témoins parrain image', icon: 'edit', run: () => setEntering(true) },
+  const allCommands: (Command & { edits?: boolean; exports?: boolean })[] = [
+    { label: 'Nouvelle personne', words: 'ajouter créer', icon: 'plus', edits: true, run: () => setAdding(true) },
+    { label: 'Saisir un acte', words: 'naissance mariage décès baptême témoins parrain image', icon: 'edit', edits: true, run: () => setEntering(true) },
     { label: 'Lien de parenté', words: 'cousin relation', icon: 'link', run: () => go('parente', kinshipArg(undefined, viewed)) },
     { label: 'Vérifier l’arbre', words: 'verifier incohérences erreurs doublons', icon: 'check', run: () => go('verifier') },
     { label: 'Prochains actes à trouver', words: 'pistes recherche archives ancêtres parents', icon: 'search', run: () => go('recherche') },
@@ -621,21 +635,23 @@ export function App() {
     { label: 'Statistiques', words: 'âges prénoms familles distances mois', icon: 'list', run: () => go('statistiques') },
     { label: 'Roue d’ascendance', words: 'éventail cercle ancêtres', icon: 'up', run: () => openAncestry('roue', viewed) },
     { label: 'Liste d’ascendance', words: 'sosa imprimer ancêtres', icon: 'list', run: () => openAncestry('liste', viewed) },
-    { label: 'Historique', words: 'versions restaurer annuler', icon: 'undo', run: () => setHistoryOpen(true) },
-    { label: 'Exporter sans les personnes vivantes', words: 'partager vie privée gedcom', icon: 'download', run: exportPublic },
-    { label: 'Exporter l’arbre', words: 'télécharger sauvegarder gedcom zip', icon: 'download', run: startExport },
-    { label: 'Mettre à jour depuis un fichier', words: 'importer gedcom', icon: 'redo', run: () => setReimport({}) },
-    { label: 'Imprimer la page', words: 'pdf', icon: 'print', run: print },
+    { label: 'Historique', words: 'versions restaurer annuler', icon: 'undo', edits: true, run: () => setHistoryOpen(true) },
+    { label: 'Exporter sans les personnes vivantes', words: 'partager vie privée gedcom', icon: 'download', exports: true, run: exportPublic },
+    { label: 'Exporter l’arbre', words: 'télécharger sauvegarder gedcom zip', icon: 'download', exports: true, run: startExport },
+    { label: 'Mettre à jour depuis un fichier', words: 'importer gedcom', icon: 'redo', edits: true, run: () => setReimport({}) },
+    { label: 'Imprimer la page', words: 'pdf', icon: 'print', exports: true, run: print },
     { label: 'Mes arbres', words: 'bibliothèque changer', icon: 'list', run: () => go('arbres') },
     { label: 'Apparence', words: 'thème sombre clair couleurs fond', icon: 'palette', run: () => setThemeOpen(true) },
     { label: 'Raccourcis clavier', words: 'aide', icon: 'help', run: () => setHelp(true) },
   ]
+  const commands = allCommands.filter((c) => !(c.edits && editor.readOnly) && !(c.exports && !editor.canExport))
+  const role = sync.binding?.role
 
   return (
     <DbContext.Provider value={db}>
       <EditorContext.Provider value={editor}>
       <FavoritesProvider treeId={tree?.id ?? null}>
-      <div className="app">
+      <div className={`app${editor.readOnly ? ' read-only' : ''}${editor.canExport ? '' : ' no-export'}`}>
         <header className="topbar">
           <button className="iconbtn list-btn" onClick={() => setListOpen(true)} title="Liste des personnes" aria-label="Liste des personnes">
             <Icon name="list" />
@@ -692,16 +708,21 @@ export function App() {
             <Icon name="search" size={16} /> <span className="searchbtn-label">Rechercher…</span> <kbd>Ctrl K</kbd>
           </button>
           <div className="edit-tools">
-            <button className="iconbtn" onClick={editor.undo} disabled={!editor.canUndo} title="Annuler (Ctrl+Z)" aria-label="Annuler">
+            {(role === 'reader' || role === 'restricted') && (
+              <button className="tree-badge role-badge" onClick={openShare} title={`${GUEST_ROLES[role].help} Partagé par ${sync.binding?.ownerEmail ?? 'un autre compte'}.`}>
+                {GUEST_ROLES[role].label}
+              </button>
+            )}
+            <button className="iconbtn edit-only" onClick={editor.undo} disabled={!editor.canUndo} title="Annuler (Ctrl+Z)" aria-label="Annuler">
               <Icon name="undo" />
             </button>
-            <button className="iconbtn" onClick={editor.redo} disabled={!editor.canRedo} title="Rétablir (Ctrl+Y)" aria-label="Rétablir">
+            <button className="iconbtn edit-only" onClick={editor.redo} disabled={!editor.canRedo} title="Rétablir (Ctrl+Y)" aria-label="Rétablir">
               <Icon name="redo" />
             </button>
-            <button className="btn small add-btn" onClick={() => setAdding(true)} title="Nouvelle personne (N)">
+            <button className="btn small add-btn edit-only" onClick={() => setAdding(true)} title="Nouvelle personne (N)">
               <Icon name="plus" size={15} /> Personne
             </button>
-            <button className={`btn small export-btn ${editor.dirty ? 'primary' : ''}`} onClick={startExport} title={editor.dirty ? 'Modifications pas encore exportées : télécharger le fichier (Ctrl+S)' : 'Télécharger le fichier (Ctrl+S)'}>
+            <button className={`btn small export-btn export-only ${editor.dirty ? 'primary' : ''}`} onClick={startExport} title={editor.dirty ? 'Modifications pas encore exportées : télécharger le fichier (Ctrl+S)' : 'Télécharger le fichier (Ctrl+S)'}>
               <Icon name="download" size={15} /> Exporter{editor.dirty && <span className="dirty-dot" />}
             </button>
           </div>
@@ -720,13 +741,13 @@ export function App() {
           </button>
           <Menu button={<Icon name="more" />} label="Menu : fichier, partage, impression">
             <div className="account-email">{tree?.name ?? meta.name}</div>
-            <button onClick={() => setAdding(true)}>Nouvelle personne…</button>
-            <button onClick={() => setReimport({})}>Mettre à jour depuis un fichier…</button>
-            <button onClick={startExport}>
+            <button className="edit-only" onClick={() => setAdding(true)}>Nouvelle personne…</button>
+            <button className="edit-only" onClick={() => setReimport({})}>Mettre à jour depuis un fichier…</button>
+            <button className="export-only" onClick={startExport}>
               Exporter…{editor.dirty && <span className="muted small"> modifications non exportées</span>}
             </button>
-            <button onClick={exportPublic}>Exporter sans les vivants…</button>
-            <button onClick={() => setHistoryOpen(true)}>Historique…</button>
+            <button className="export-only" onClick={exportPublic}>Exporter sans les vivants…</button>
+            <button className="edit-only" onClick={() => setHistoryOpen(true)}>Historique…</button>
             {/* Un arbre doit d'abord être enregistré en ligne pour être partagé */}
             {user && <button onClick={openShare}>Partager…</button>}
             {/* Sur téléphone, le bouton de la barre du haut laisse sa place au nom de l'arbre */}
@@ -735,7 +756,7 @@ export function App() {
                 Se connecter…
               </button>
             )}
-            <button onClick={print}>Imprimer la page</button>
+            <button className="export-only" onClick={print}>Imprimer la page</button>
             <div className="menu-sep" />
             <button onClick={() => setThemeOpen(true)}>Apparence…</button>
             <button onClick={() => setHelp(true)}>Raccourcis clavier</button>
@@ -783,6 +804,7 @@ export function App() {
             isOwner={ownerOf(sync.binding, user) === user.id}
             ownerEmail={sync.binding.ownerEmail}
             onLeft={() => {
+              if (editor.readOnly && tree) return void removeLocal(tree.id)
               sync.unbind()
               editor.toast('Vous avez quitté cet arbre partagé : il reste sur cet appareil.')
             }}

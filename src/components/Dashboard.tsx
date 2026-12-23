@@ -94,7 +94,7 @@ export function Dashboard({ fileName, encoding, homeId, treeId, onReimport }: Pr
           {db.header.date && ` · exporté le ${db.header.date.toLowerCase()}`}
           {db.header.gedcom && ` · GEDCOM ${db.header.gedcom}`} · {encoding}
         </span>
-        <button className="btn small" onClick={onReimport} title="Reprendre une nouvelle version du fichier (nouvel export Filae…)">
+        <button className="btn small edit-only" onClick={onReimport} title="Reprendre une nouvelle version du fichier (nouvel export Filae…)">
           ⟳ Mettre à jour depuis un fichier
         </button>
       </div>

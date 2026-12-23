@@ -719,6 +719,24 @@ p.welcome-cloud { text-align: center; }
 
 /* Partage d'un arbre */
 .share-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; }
+.share-list li.share-member { flex-wrap: wrap; }
+.share-who { flex: 1 1 200px; min-width: 0; }
+.share-rights { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.share-rights select { width: auto; }
+.share-roles { border: 0; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.share-roles legend { padding: 0; margin-bottom: 6px; font-size: 0.85rem; color: var(--muted); }
+.share-role { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.share-role:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.share-role:has(input:disabled) { opacity: 0.5; cursor: default; }
+.share-role input { margin-top: 4px; }
+.share-role b, .share-role span { display: block; }
+.share-check { display: flex; gap: 8px; align-items: center; font-size: 0.85rem; }
+.modal .share-check input { width: auto; flex: none; margin: 0; }
+.share-told { border: 1px solid var(--accent); border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+.share-told textarea { width: 100%; margin: 6px 0; }
+.role-badge { position: static; border: 0; white-space: nowrap; cursor: pointer; }
+/* Arbre partagé en lecture seule, ou sans export : les commandes refusées ne sont pas montrées */
+.read-only .edit-only, .read-only .editbtn, .read-only .unlink, .read-only .chip-add, .no-export .export-only { display: none !important; }
 .share-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 
 /* Vue ascendante : choix de la famille affichée, mentions et accès à la fiche */
