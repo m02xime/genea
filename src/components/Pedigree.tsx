@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useEditor } from '../editor'
 import { ancestorLabel, boundsOf, depthOf, layoutAscent, type Cell } from '../gedcom/ascent'
-import { fullName, lifespan, otherParentsOf, parentsOf, siblingsOf, splitPlace, unionsOf, type Database, type Family, type Person } from '../gedcom/model'
+import { de, fullName, lifespan, otherParentsOf, parentsOf, siblingsOf, splitPlace, unionsOf, type Database, type Family, type Person } from '../gedcom/model'
 import { sosaNumbers, sosaRoot } from '../gedcom/sosa'
 import { go } from '../router'
 import { getPref, setPref } from '../storage'
@@ -328,7 +328,7 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
       <TreeCanvas
         ref={canvas}
         name={`arbre|${id}|${view.key}`}
-        label={`Ascendance de ${fullName(subject)}`}
+        label={`Ascendance ${de(fullName(subject))}`}
         bounds={layout.bounds}
         focus={cellOf(1n)!}
         anchor={0.25}

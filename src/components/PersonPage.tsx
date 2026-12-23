@@ -249,27 +249,26 @@ export function PersonPage({ id }: { id: string }) {
           <button type="button" className="btn edit-only" onClick={() => setDialog({ type: 'act' })} title="Naissance, mariage ou décès : l’événement, les parents, les témoins, la source et l’image en une fois">
             <Icon name="edit" size={16} /> Saisir un acte
           </button>
-          {(!editor.readOnly || p.events.some((e) => e.place)) && (
-            <Menu button={<Icon name="more" size={16} />} buttonClass="btn" label="Autres actions sur cette personne">
-              {p.events.some((e) => e.place) && <a href={href('trajet', p.id)}>Son parcours sur la carte</a>}
-              {root?.id !== p.id && (
-                <button
-                  type="button"
-                  className="edit-only direct-only"
-                  onClick={() => editor.apply(`${fullName(p)} défini(e) comme Sosa 1`, (d) => setSosaRoot(d, p.id))}
-                  title="Faire partir de cette personne la numérotation Sosa (ascendance, carte). Le choix est enregistré dans l’arbre."
-                >
-                  Définir comme Sosa 1
-                </button>
-              )}
-              <button type="button" className="edit-only" onClick={() => setDialog({ type: 'merge' })} title="Une autre fiche désigne la même personne">
-                Fusionner avec une autre fiche…
+          <Menu button={<Icon name="more" size={16} />} buttonClass="btn" label="Autres actions sur cette personne">
+            <a href={href('famille', p.id)}>Sa famille sur un plan</a>
+            {p.events.some((e) => e.place) && <a href={href('trajet', p.id)}>Son parcours sur la carte</a>}
+            {root?.id !== p.id && (
+              <button
+                type="button"
+                className="edit-only direct-only"
+                onClick={() => editor.apply(`${fullName(p)} défini(e) comme Sosa 1`, (d) => setSosaRoot(d, p.id))}
+                title="Faire partir de cette personne la numérotation Sosa (ascendance, carte). Le choix est enregistré dans l’arbre."
+              >
+                Définir comme Sosa 1
               </button>
-              <button type="button" className="edit-only danger" onClick={() => confirmDeletePerson(editor, p, relative?.id)}>
-                Supprimer cette personne…
-              </button>
-            </Menu>
-          )}
+            )}
+            <button type="button" className="edit-only" onClick={() => setDialog({ type: 'merge' })} title="Une autre fiche désigne la même personne">
+              Fusionner avec une autre fiche…
+            </button>
+            <button type="button" className="edit-only danger" onClick={() => confirmDeletePerson(editor, p, relative?.id)}>
+              Supprimer cette personne…
+            </button>
+          </Menu>
         </nav>
       </header>
 

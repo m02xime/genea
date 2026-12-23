@@ -3,7 +3,7 @@ import { checkTree, type CheckKind, type Issue } from '../gedcom/checks'
 import { fullName, lifespan } from '../gedcom/model'
 import { href } from '../router'
 import { getPref, setPref } from '../storage'
-import { Empty, SexDot, useDb } from './common'
+import { SexDot, useDb } from './common'
 import { MergeDialog } from './MergeDialog'
 
 const KINDS: [CheckKind, string, string][] = [
@@ -11,6 +11,13 @@ const KINDS: [CheckKind, string, string][] = [
   ['ages', 'Âges surprenants', 'Possible, mais rare : à vérifier sur l’acte.'],
   ['doublons', 'Doublons probables', 'Peut-être la même personne saisie deux fois.'],
   ['liens', 'Liens à revoir', 'Personnes isolées ou mal reliées.'],
+]
+/** Ce qui est contrôlé, montré quand il n'y a rien à signaler. */
+const CHECKED: [string, string][] = [
+  ['Dates', 'naissance, mariage et décès dans le bon ordre, aucune date dans le futur'],
+  ['Âges', 'pas plus de 110 ans au décès, un âge plausible pour les parents et les mariés'],
+  ['Doublons', 'pas deux fiches du même nom nées la même année'],
+  ['Liens', 'personne sans famille, ni enregistré comme son propre parent'],
 ]
 const PAGE = 50
 
@@ -58,7 +65,33 @@ export function Checks({ treeId }: { treeId?: string }) {
       </div>
 
       <>
-          {!shown.length && <Empty>Aucune incohérence trouvée.</Empty>}
+          {!shown.length && (
+            <section className="card">
+              <h2>✓ Aucune incohérence trouvée</h2>
+              <p className="muted small">
+                {db.persons.size.toLocaleString('fr-FR')} personne{db.persons.size > 1 ? 's' : ''} contrôlée{db.persons.size > 1 ? 's' : ''}. Ces points sont revus à chaque modification :
+              </p>
+              <ul className="checked">
+                {CHECKED.map(([title, detail]) => (
+                  <li key={title}>
+                    <b>{title}</b> <span className="muted small">{detail}</span>
+                  </li>
+                ))}
+              </ul>
+              <h3>Pour continuer</h3>
+              <div className="next-steps">
+                <a className="btn" href={href('recherche')}>
+                  Prochains actes à trouver
+                </a>
+                <a className="btn" href={href('recherche', 'lacunes')}>
+                  Informations manquantes
+                </a>
+                <a className="btn" href={href('statistiques')}>
+                  Statistiques
+                </a>
+              </div>
+            </section>
+          )}
           {KINDS.map(([kind, title, hint]) => {
             const list = shown.filter((i) => i.kind === kind)
             if (!list.length) return null

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { useEditor } from '../editor'
 import { ancestorLabel, branchOf, depthOf, generationOf, type Box } from '../gedcom/ascent'
-import { fullName, lifespan, parentsOf, unionsOf, type Database, type Person } from '../gedcom/model'
+import { de, fullName, lifespan, parentsOf, unionsOf, type Database, type Person } from '../gedcom/model'
 import { sosaNumbers } from '../gedcom/sosa'
 import { go, href } from '../router'
 import { getPref, setPref } from '../storage'
@@ -256,7 +256,7 @@ export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
     <div className="pedigree-page">
       <div className="toolbar">
         <h1>
-          Ascendance de {root.given} <span className="surname">{root.surname}</span>
+          Ascendance {de(root.given)} <span className="surname">{root.surname}</span>
         </h1>
         {modes}
         <GenSelect
@@ -275,7 +275,7 @@ export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
       <TreeCanvas
         ref={canvas}
         name={`roue|${id}`}
-        label={`Roue d’ascendance de ${fullName(root)}`}
+        label={`Roue d’ascendance ${de(fullName(root))}`}
         bounds={{ x: -size / 2, y: -size / 2, w: size, h: size }}
         focus={{ x: -CENTER, y: -CENTER, w: 2 * CENTER, h: 2 * CENTER }}
         whole
@@ -381,7 +381,7 @@ export function AncestryList({ id, modes }: { id: string; modes: ReactNode }) {
     <div className="index-page ancestry">
       <div className="toolbar">
         <h1>
-          Ascendance de {root.given} <span className="surname">{root.surname}</span>
+          Ascendance {de(root.given)} <span className="surname">{root.surname}</span>
         </h1>
         {modes}
         <button className="btn export-only not-phone" onClick={() => window.print()}>Imprimer</button>

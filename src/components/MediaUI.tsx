@@ -47,7 +47,7 @@ export function DocTypeSelect({ value, onChange, className }: { value: string; o
  * Image recadrée sur la zone indiquée par le fichier (lien OBJE > CROP, GEDCOM 7) : visage d'une photo de groupe,
  * acte dans une page de registre. Rend l'image entière sans cadrage, ou si le recadrage est impossible (image distante protégée).
  */
-function useCropped(url: string | null | undefined, crop?: Crop): string | null | undefined {
+export function useCropped(url: string | null | undefined, crop?: Crop): string | null | undefined {
   const [done, setDone] = useState<{ key: string; url?: string }>()
   const key = url && crop ? `${url}|${crop.left},${crop.top},${crop.width},${crop.height}` : ''
   useEffect(() => {

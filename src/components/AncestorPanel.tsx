@@ -54,11 +54,13 @@ interface PanelProps {
   onCenter?: () => void
   centerLabel?: string
   onAdd: (relation: 'father' | 'mother') => void
+  /** autres boutons */
+  actions?: ReactNode
   children?: ReactNode
 }
 
 /** Personne choisie dans le dessin : à droite, ou en bas sur téléphone. */
-export function AncestorPanel({ p, relation, sosa, branch, father, mother, onClose, onCenter, centerLabel = 'Centrer l’arbre ici', onAdd, children }: PanelProps) {
+export function AncestorPanel({ p, relation, sosa, branch, father, mother, onClose, onCenter, centerLabel = 'Centrer l’arbre ici', onAdd, actions, children }: PanelProps) {
   const root = sosaRoot(useDb())
   return (
     <aside className="tc-panel" aria-label="Personne choisie" aria-live="polite">
@@ -79,10 +81,12 @@ export function AncestorPanel({ p, relation, sosa, branch, father, mother, onClo
       <div className="tc-actions">
         <a className="btn primary" href={href('fiche', p.id)}>Ouvrir la fiche</a>
         {onCenter && <button className="btn" onClick={onCenter}>{centerLabel}</button>}
+        <a className="btn" href={href('famille', p.id)}>Famille</a>
         <a className="btn" href={href('descendance', p.id)}>Descendance</a>
         {root && root.id !== p.id && <a className="btn" href={href('parente', kinshipArg(root.id, p.id))}>Parenté</a>}
         {!father && <button className="btn edit-only" onClick={() => onAdd('father')}>+ Père</button>}
         {!mother && <button className="btn edit-only" onClick={() => onAdd('mother')}>+ Mère</button>}
+        {actions}
       </div>
       <button className="iconbtn" onClick={onClose} aria-label="Fermer"><Icon name="close" /></button>
     </aside>

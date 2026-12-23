@@ -59,7 +59,10 @@ function measure(samples: Sample[], excluded: Person[], step: number, unit = 'an
     const lo = Math.floor(Math.min(...values) / step), hi = Math.floor(Math.max(...values) / step)
     for (let k = negative ? lo : Math.max(0, lo); k <= hi; k++) {
       const persons = samples.filter((s) => Math.floor(s.value / step) === k).map((s) => s.person)
-      bars.push({ label: step === 1 ? `${k} ${unit}` : `${k * step} à ${(k + 1) * step - 1} ${unit}`, persons })
+      const last = bars[bars.length - 1]
+      // Plusieurs tranches vides à la suite n'en font qu'une
+      if (!persons.length && last && !last.persons.length) last.label = `${/^-?\d+/.exec(last.label)![0]} à ${(k + 1) * step - 1} ${unit}`
+      else bars.push({ label: step === 1 ? `${k} ${unit}` : `${k * step} à ${(k + 1) * step - 1} ${unit}`, persons })
     }
   }
   const centuries = new Map<number, Sample[]>()

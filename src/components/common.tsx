@@ -51,7 +51,7 @@ export function Place({ place }: { place?: string }) {
 }
 
 /** Date dans une phrase : « né le 14 février 1921 », « né en 1921 », « né vers 1921 ». */
-const inSentence = (text: string) =>
+export const inSentence = (text: string) =>
   /^\d{1,2}(er)?\s+\D/.test(text) ? `le ${text}` : /^(\d{3,4}(\s|$)|(janv|févr|mars|avril|mai|juin|juil|août|sept|oct|nov|déc))/.test(text) ? `en ${text}` : text
 
 export function EventLine({ e, sentence }: { e: GEvent; sentence?: boolean }) {

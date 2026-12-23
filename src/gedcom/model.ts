@@ -864,6 +864,9 @@ export function inLawsOf(db: Database, p: Person): InLawGroup[] {
   return [parentsInLaw, stepParents, siblingsInLaw, childrenInLaw].filter((g) => g.items.length)
 }
 
+/** « de Pierre », « d’Antoinette », « d’Hélène » (devant un h, l'usage des prénoms penche pour l'élision). */
+export const de = (name: string) => (/^[aeiouyhœæ]/i.test(name.normalize('NFD')) ? `d’${name}` : `de ${name}`)
+
 export function fullName(p: Person): string {
   return [p.given, p.surname].filter(Boolean).join(' ') || '(sans nom)'
 }

@@ -8,9 +8,9 @@ import { Menu } from './Menu'
 
 type Page = [view: string, label: string]
 
-const PERSON: Page[] = [['fiche', 'Fiche'], ['arbre', 'Ascendance'], ['descendance', 'Descendance']]
-const TREE: Page[] = [['parente', 'Parenté'], ['carte', 'Carte'], ['statistiques', 'Statistiques'], ['recherche', 'Recherche'], ['verifier', 'Vérifier']]
-const LISTS: Page[] = [['noms', 'Patronymes'], ['lieux', 'Lieux'], ['metiers', 'Métiers'], ['sources', 'Sources']]
+const PERSON: Page[] = [['fiche', 'Fiche'], ['famille', 'Famille'], ['arbre', 'Ascendance'], ['descendance', 'Descendance']]
+const TREE: Page[] = [['parente', 'Parenté'], ['carte', 'Carte'], ['frise', 'Frise'], ['statistiques', 'Statistiques'], ['recherche', 'Recherche'], ['verifier', 'Vérifier']]
+const LISTS: Page[] = [['noms', 'Patronymes'], ['lieux', 'Lieux'], ['metiers', 'Métiers'], ['sources', 'Sources'], ['album', 'Album'], ['livre', 'Livre de famille']]
 
 export const PERSON_VIEWS = PERSON.map(([v]) => v)
 export const pageTitle = (view: string) => [...PERSON, ...TREE, ...LISTS].find(([v]) => v === view)?.[1]
@@ -45,7 +45,7 @@ export function Tabs(props: Props) {
           <PageLink key={p[0]} page={p} {...props} />
         ))}
       </div>
-      <Menu className="tabs-more" buttonClass={list ? 'on' : ''} label="Listes : patronymes, lieux, métiers, sources" button={<>{list?.[1] ?? 'Listes'} ▾</>}>
+      <Menu className="tabs-more" buttonClass={list ? 'on' : ''} label="Patronymes, lieux, métiers, sources, album, livre de famille" button={<>{list?.[1] ?? 'Plus'} ▾</>}>
         {LISTS.map((p) => (
           <PageLink key={p[0]} page={p} {...props} />
         ))}
@@ -80,7 +80,7 @@ export function BottomNav({ onList, ...props }: Props & { onList: () => void }) 
               [
                 ['Personne', PERSON],
                 ['Arbre', TREE],
-                ['Listes', LISTS],
+                ['Listes et documents', LISTS],
               ] as [string, Page[]][]
             ).map(([title, pages]) => (
               <section key={title}>

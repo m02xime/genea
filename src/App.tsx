@@ -4,6 +4,9 @@ import { Dashboard } from './components/Dashboard'
 import { ReimportDialog } from './components/ReimportDialog'
 import { AddPersonDialog } from './components/EditDialogs'
 import { Descendants } from './components/Descendants'
+import { FamilyView } from './components/RelativeTrees'
+import { Album } from './components/Album'
+import { Lives } from './components/Lives'
 import { askConfirm, DialogHost } from './components/dialogs'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Modal } from './components/forms'
@@ -53,11 +56,27 @@ import { ANSWER, ProposeDialog, proposeLabel, ReviewDialog } from './cloud/Propo
 import { bindingOf, hasUnsentDraft, ownerOf, readBinding, useCloudSync, writeBinding } from './cloud/sync'
 import { getTree as getCloudTree, renameTree as renameCloudTree } from './cloud/trees'
 
+const Book = lazy(() => import('./components/Book').then((m) => ({ default: m.Book })))
 // La carte (et sa bibliothèque) n'est téléchargée que si l'on s'en sert
 const MapView = lazy(() => import('./components/MapView').then((m) => ({ default: m.MapView })))
 
 /** Téléphone ou tablette : les raccourcis clavier ne servent à rien. */
 const NO_KEYBOARD = window.matchMedia('(hover: none)').matches
+
+/** L'appareil a-t-il du réseau ? */
+function useOnline() {
+  const [online, set] = useState(navigator.onLine)
+  useEffect(() => {
+    const on = () => set(navigator.onLine)
+    window.addEventListener('online', on)
+    window.addEventListener('offline', on)
+    return () => {
+      window.removeEventListener('online', on)
+      window.removeEventListener('offline', on)
+    }
+  }, [])
+  return online
+}
 
 const MAX_RECENT = 10
 function readRecent(treeId: string): string[] {
@@ -106,6 +125,7 @@ export function App() {
     if (linkError) setLoginOpen(true)
   }, [linkError])
   const route = useRoute()
+  const online = useOnline()
   const { editor, toasts, dismiss, reset, flush, hasUnsaved } = useEditorState(db, setDb, meta.name, tree?.id ?? null)
   const treeRef = useRef(tree)
   treeRef.current = tree
@@ -479,6 +499,7 @@ export function App() {
         '?': () => setHelp(true),
         f: () => p && go('fiche', p.id),
         a: () => p && go('arbre', p.id),
+        v: () => p && go('famille', p.id),
         d: () => p && go('descendance', p.id),
         p: () => parents?.father && go(route.view === 'accueil' ? 'fiche' : route.view, parents.father.id),
         m: () => parents?.mother && go(route.view === 'accueil' ? 'fiche' : route.view, parents.mother.id),
@@ -565,12 +586,16 @@ export function App() {
   let page: JSX.Element
   switch (route.view) {
     case 'fiche': page = personRequired((id) => <PersonPage key={id} id={id} />); break
+    case 'famille': page = personRequired((id) => <FamilyView key={id} id={id} />); break
     case 'arbre': page = personRequired((id) => <Pedigree id={id} />); break
     case 'descendance': page = personRequired((id) => <Descendants key={id} id={id} />); break
     case 'noms': page = <Surnames name={route.arg} />; break
     case 'lieux': page = <Places place={route.arg} />; break
     case 'metiers': page = <Occupations name={route.arg} />; break
     case 'carte': page = <MapView key={route.arg ?? ''} focus={route.arg} />; break
+    case 'frise': page = <Lives key={tree?.id} />; break
+    case 'album': page = <Album key={tree?.id} />; break
+    case 'livre': page = <Book key={tree?.id} treeId={tree?.id} treeName={tree?.name ?? meta.name} />; break
     case 'sources': page = <Sources id={route.arg} />; break
     case 'parente': page = <Kinship arg={route.arg} currentId={known} />; break
     case 'trajet': page = <MapView key={route.arg ?? ''} personId={route.arg} />; break
@@ -624,6 +649,10 @@ export function App() {
     { label: 'Lacunes', words: 'informations manquantes compléter tableau csv', icon: 'list', run: () => go('recherche', 'lacunes') },
     { label: 'Journal de recherche', words: 'registres lus archives', icon: 'edit', run: () => go('recherche', 'journal') },
     { label: 'Statistiques', words: 'âges prénoms familles distances mois', icon: 'list', run: () => go('statistiques') },
+    { label: 'Famille sur un plan', words: 'parents enfants fratrie conjoints vue', icon: 'person', run: () => go('famille', viewed) },
+    { label: 'Frise des vies', words: 'chronologie époque histoire dates événements', icon: 'list', run: () => go('frise') },
+    { label: 'Album', words: 'photos actes documents images médias', icon: 'list', run: () => go('album') },
+    { label: 'Livre de famille', words: 'imprimer pdf offrir', icon: 'print', run: () => go('livre') },
     { label: 'Roue d’ascendance', words: 'éventail cercle ancêtres', icon: 'up', run: () => openAncestry('roue', viewed) },
     { label: 'Liste d’ascendance', words: 'sosa imprimer ancêtres', icon: 'list', run: () => openAncestry('liste', viewed) },
     { label: 'Historique', words: 'versions restaurer annuler', icon: 'undo', edits: true, run: () => setHistoryOpen(true) },
@@ -690,6 +719,11 @@ export function App() {
           <button className="searchbtn" onClick={() => setPalette(true)} title="Rechercher (Ctrl+K ou /)" aria-label="Rechercher">
             <Icon name="search" size={16} /> <span className="searchbtn-label">Rechercher…</span> <kbd>Ctrl K</kbd>
           </button>
+          {!online && (!sync.binding || sync.status !== 'offline') && (
+            <span className="offline-badge" title="Pas de réseau : l’arbre reste consultable et modifiable sur cet appareil. Le fond de carte et les documents jamais ouverts ici attendront le retour du réseau.">
+              Hors connexion
+            </span>
+          )}
           <div className="edit-tools">
             {role && role !== 'owner' && role !== 'editor' && !toPropose && (
               <button className="tree-badge role-badge" onClick={openShare} title={`${GUEST_ROLES[role].help} Partagé par ${sync.binding?.ownerEmail ?? 'un autre compte'}.`}>
@@ -903,7 +937,7 @@ export function App() {
               <dl className="help-keys">
                 <dt><kbd>/</kbd> ou <kbd>Ctrl</kbd>+<kbd>K</kbd></dt><dd>Rechercher une personne, un nom, un lieu, une action</dd>
                 <dt><kbd>L</kbd></dt><dd>Filtrer la liste de gauche (puis <kbd>↑</kbd> <kbd>↓</kbd> <kbd>↵</kbd>)</dd>
-                <dt><kbd>F</kbd> / <kbd>A</kbd> / <kbd>D</kbd></dt><dd>Fiche / Ascendance / Descendance</dd>
+                <dt><kbd>F</kbd> / <kbd>V</kbd> / <kbd>A</kbd> / <kbd>D</kbd></dt><dd>Fiche / Famille / Ascendance / Descendance</dd>
                 <dt><kbd>P</kbd> / <kbd>M</kbd></dt><dd>Aller au père / à la mère</dd>
                 <dt><kbd>H</kbd></dt><dd>Accueil</dd>
                 <dt><kbd>Alt</kbd>+<kbd>←</kbd></dt><dd>Revenir à la page précédente</dd>
