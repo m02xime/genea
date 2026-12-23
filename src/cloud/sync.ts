@@ -10,6 +10,7 @@
 import { canWrite, isContributor, isReadOnly, type Access, type Role } from './access'
 import { sendCopy } from './copy'
 import { rebaseDraft, type Sent } from './draft'
+import { linkMedia, openLink, type LinkedTree } from './link'
 import { frenchError } from './errors'
 import { acceptProposal, downloadProposed, myProposal, proposalChanges, sendProposal, uploadProposed, withdrawProposal, type Proposal } from './proposals'
 import type { User } from '@supabase/supabase-js'
@@ -36,6 +37,8 @@ export interface Binding extends Access {
   syncedHash: string
   /** contributeur : dernière proposition envoyée */
   sent?: Sent
+  /** arbre d'un autre, ouvert par un lien public (son jeton) : sans rapport avec le compte connecté */
+  link?: string
 }
 
 const SAVE_DELAY = 1500
@@ -46,6 +49,10 @@ const POLL_DELAY = 20000
 /** Lien vers un arbre du compte dont on vient de recevoir ou d'envoyer ce texte. */
 export const bindingOf = (t: Omit<TreeRecord, 'gedcom'>, text: string): Binding => ({
   treeId: t.id, ownerId: t.owner, ownerEmail: t.owner_email, name: t.name, version: t.version, syncedHash: hashText(text), role: t.role, canExport: t.can_export,
+})
+
+export const linkBinding = (token: string, t: LinkedTree): Binding => ({
+  treeId: t.id, ownerId: t.owner, name: t.name, version: t.version, syncedHash: hashText(t.gedcom), role: 'restricted', canExport: false, link: token,
 })
 
 const ROLE_NEWS: Record<Role, string> = {
@@ -312,7 +319,7 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
       const b = bindingRef.current
       const localId = treeRef.current
       const current = dbRef.current
-      if (!b || !user || !localId || !current || checking.current) return
+      if (!b || b.link || !user || !localId || !current || checking.current) return
       // Envoi en cours ou en attente : il détectera lui-même un éventuel conflit
       if (!opening && statusRef.current !== 'saved') return
       checking.current = true
@@ -374,8 +381,25 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
     checkRemote(true)
   }, [db, user, treeId, checkRemote])
 
+  // Lien public : relu à l'ouverture de l'arbre ; supprimé par le propriétaire, l'arbre quitte l'appareil
   useEffect(() => {
-    if (!binding || !user) return
+    const b = bindingRef.current
+    if (!db || !b?.link || !treeId || checked.current === treeId) return
+    checked.current = treeId
+    openLink(b.link).then(
+      async (t) => {
+        if (treeRef.current !== treeId) return
+        if (!t) return onRevoked(treeId)
+        if (t.version === b.version) return
+        setBindingFor(treeId, linkBinding(b.link!, t))
+        await replaceText(t.gedcom)
+      },
+      () => undefined,
+    )
+  }, [db, treeId, onRevoked, replaceText, setBindingFor])
+
+  useEffect(() => {
+    if (!binding || binding.link || !user) return
     const tick = () => document.visibilityState === 'visible' && checkRemote(false)
     const id = window.setInterval(tick, POLL_DELAY)
     window.addEventListener('focus', tick)
@@ -390,6 +414,10 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
   // ——— Médias de l'arbre en ligne ———
   useEffect(() => {
     const b = binding
+    if (b?.link) {
+      setRemoteMedia({ upload: async () => undefined, download: (path) => linkMedia(b.link!, b.ownerId!, b.treeId, path), onError: () => undefined })
+      return () => setRemoteMedia(null)
+    }
     if (!b || !user) return setRemoteMedia(null)
     const owner = ownerOf(b, user)
     setRemoteMedia({
@@ -398,7 +426,7 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
       onError: (e) => toast(`Média non envoyé en ligne : ${frenchError(e)}`, { error: true }),
     })
     return () => setRemoteMedia(null)
-  }, [binding?.treeId, binding?.ownerId, binding?.role, user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [binding?.treeId, binding?.ownerId, binding?.role, binding?.link, user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ——— Actions ———
 

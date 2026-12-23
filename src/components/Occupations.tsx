@@ -1,24 +1,13 @@
 import { useMemo, useState } from 'react'
 import { fullName, lifespan, normalize, splitPlace } from '../gedcom/model'
 import { OTHER_SECTOR, SECTORS, occupationIndex, transmissions, type Occupation, type Sector } from '../gedcom/occupations'
+import { centuryLabel, centuryOf } from '../gedcom/stats'
 import { href } from '../router'
 import { Empty, PersonChip, SexDot, useDb } from './common'
 
 type Sort = 'alpha' | 'count' | 'date'
 
 const ALL_SECTORS = [...SECTORS, OTHER_SECTOR]
-const century = (y: number) => Math.floor((y - 1) / 100) + 1
-const roman = (n: number) =>
-  [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']].reduce<[number, string]>(
-    ([rest, out], [v, s]) => {
-      while (rest >= (v as number)) {
-        rest -= v as number
-        out += s
-      }
-      return [rest, out]
-    },
-    [n, ''],
-  )[1]
 
 const span = (o: Occupation) =>
   o.minYear === undefined ? '' : o.minYear === o.maxYear ? `${o.minYear}` : `${o.minYear} – ${o.maxYear}`
@@ -41,14 +30,13 @@ export function Occupations({ name }: { name?: string }) {
     return ALL_SECTORS.map((s) => ({ sector: s, n: m.get(s.id)?.size ?? 0 })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n)
   }, [index]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Secteurs par siècle (d'après l'année de la mention, sinon la naissance)
+  // Secteurs par siècle, d'après l'année de la mention : sans date, elle n'est d'aucun siècle
   const byCentury = useMemo(() => {
     const m = new Map<number, Map<string, number>>()
     for (const o of all)
       for (const r of o.records) {
-        const y = r.year ?? r.person.birthYear
-        if (y === undefined) continue
-        const c = century(y)
+        if (r.year === undefined) continue
+        const c = centuryOf(r.year)
         const row = m.get(c) ?? new Map<string, number>()
         row.set(o.sector.id, (row.get(o.sector.id) ?? 0) + 1)
         m.set(c, row)
@@ -69,6 +57,7 @@ export function Occupations({ name }: { name?: string }) {
           : b.persons.length - a.persons.length || normalize(a.label).localeCompare(normalize(b.label)),
     )
   const maxSector = bySector[0]?.n ?? 1
+  const undated = all.reduce((n, o) => n + o.records.filter((r) => r.year === undefined).length, 0)
 
   if (!all.length)
     return (
@@ -134,7 +123,7 @@ export function Occupations({ name }: { name?: string }) {
                 const parts = ALL_SECTORS.filter((s) => row.get(s.id)).map((s) => ({ s, n: row.get(s.id)! }))
                 return (
                   <div key={c} className="occ-century">
-                    <span className="occ-century-label">{roman(c)}ᵉ s.</span>
+                    <span className="occ-century-label">{centuryLabel(c)}</span>
                     <span className="occ-stack" title={parts.map((x) => `${x.s.name} : ${x.n}`).join('\n')}>
                       {parts.map((x) => (
                         <span key={x.s.id} className={`occ-part sector-${x.s.id}`} style={{ flexGrow: x.n }}>
@@ -147,7 +136,7 @@ export function Occupations({ name }: { name?: string }) {
                 )
               })}
             </div>
-            <p className="muted small">Mentions de profession datées, réparties par secteur<span className="keys-only"> (survolez une barre pour le détail)</span>.</p>
+            <p className="muted small">Mentions de profession datées, réparties par secteur{undated > 0 && ` (${undated.toLocaleString('fr-FR')} autre${undated > 1 ? 's' : ''} sans date)`}<span className="keys-only"> (survolez une barre pour le détail)</span>.</p>
           </section>
         )}
       </div>

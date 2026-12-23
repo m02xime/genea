@@ -14,14 +14,14 @@ const LINEAGES: [Lineage, string, string][] = [
 const isLineage = (v: string | null): v is Lineage => LINEAGES.some(([l]) => l === v)
 
 /** Lignée choisie, mémorisée sous `key` ; celle des statistiques et de la recherche est la même (« lineage »). */
-export function useLineage(key = 'lineage') {
+export function useLineage(key = 'lineage', start: Lineage = 'all') {
   const [lineage, set] = useState<Lineage>(() => {
     const v = getPref(key)
-    return isLineage(v) ? v : 'all'
+    return isLineage(v) ? v : start
   })
   const change = (l: Lineage) => {
     set(l)
-    setPref(key, l === 'all' ? null : l)
+    setPref(key, l === start ? null : l)
   }
   return [lineage, change] as const
 }

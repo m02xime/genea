@@ -28,14 +28,14 @@ const TAGS: Record<Exclude<Kind, 'all'>, string[]> = {
 // « naissance » → « naissances », « décès » reste invariable
 const plural = (word: string, n: number) => (n > 1 ? word.replace(/^(\S+?)(?<![sxz])(\s|$)/, '$1s$2') : word)
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
 function isDark() {
   const t = document.documentElement.dataset.theme
   return t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
 }
 
-function useDarkMode() {
+export function useDarkMode() {
   const [dark, setDark] = useState(isDark)
   useEffect(() => {
     const update = () => setDark(isDark())

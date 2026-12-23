@@ -2,8 +2,8 @@
 // le modèle est ensuite reconstruit par buildDatabase).
 
 import { dateToV7 } from './dates'
-import { citationTextNodes, joinTexts, MEDI_FR, noteNodes, noteText, splitPlace, type Database, type Media, type Sex } from './model'
-import { asPointer, child, children, isV7, makeNode, val, type GNode } from './parse'
+import { citationTextNodes, joinTexts, MEDI_FR, noteNodes, noteText, splitPlace, type Crop, type Database, type Media, type Sex } from './model'
+import { asPointer, child, children, isV7, makeNode, relevel, val, type GNode } from './parse'
 import { escapeAt, mimeOfExt, unescapeAt } from './text'
 
 // ——— Outils génériques ———
@@ -531,6 +531,15 @@ export function writeMedia(db: Database, owner: GNode, media: Media, input: { ti
     else if (file && !child(target, 'TITL')) setSub(file, 'TITL', input.title)
     else setSub(target, 'TITL', input.title)
   }
+  // Avant GEDCOM 7, chaque visage désigné porte sa propre description du document : elle suit
+  if (!media.record && file) {
+    const copies = (n: GNode): GNode[] => [...(n !== link && n.tag === 'OBJE' && child(n, FACE)?.value === 'NEW' && child(n, 'FILE')?.value === file.value ? [n] : []), ...n.children.flatMap(copies)]
+    for (const copy of db.roots.filter((r) => r.tag === 'INDI').flatMap(copies)) {
+      const f = child(copy, 'FILE')
+      writeMediaType(db, copy, f, input.type)
+      setSub(f && !child(copy, 'TITL') ? f : copy, 'TITL', input.title)
+    }
+  }
   if (!!input.primary !== !!media.primary) {
     if (input.primary) clearPrimary(db, owner)
     setPrimary(db, link, !!input.primary)
@@ -544,6 +553,51 @@ export function removeMedia(db: Database, owner: GNode, obje: GNode) {
   if (!record) return
   const cited = (n: GNode): boolean => (n.tag === 'OBJE' && n.pointer === record.xref) || n.children.some(cited)
   if (!db.roots.some(cited)) removeRoot(db, record)
+}
+
+// ——— Qui est sur la photo ———
+
+/** « NEW » : le lien n'existe que pour ce visage ; « Y » : la photo était déjà sur la fiche. */
+const FACE = '_FACE'
+
+function writeCrop(db: Database, link: GNode, crop: Crop | undefined, made?: boolean) {
+  const how = made ? 'NEW' : child(link, FACE)?.value || 'Y'
+  link.children = link.children.filter((c) => !['CROP', '_CROP', FACE].includes(c.tag))
+  if (!crop) return
+  const l = link.level + 1
+  const px = (tag: string, v = 0) => makeNode(l + 1, tag, String(Math.max(1, Math.round(v))))
+  link.children.push(makeNode(l, db.v7 ? 'CROP' : '_CROP', '', [px('TOP', crop.top), px('LEFT', crop.left), px('HEIGHT', crop.height), px('WIDTH', crop.width)]), makeNode(l, FACE, how))
+}
+
+/** Un cadrage ne vaut que pour le premier fichier d'un OBJE. */
+export const canFrame = (m: Media) => !!m.node && (!m.record || !m.fileNode || child(m.record, 'FILE') === m.fileNode)
+
+/**
+ * Désigne le visage d'une personne : la photo rejoint sa fiche, cadrée sur ce visage.
+ * @param known document de cette photo déjà présent sur la fiche de la personne
+ */
+export function tagFace(db: Database, personId: string, photo: Media, crop: Crop, known?: Media) {
+  if (known?.node) return writeCrop(db, known.node, crop)
+  const indi = indiNode(db, personId)
+  if (!indi || !photo.node) return
+  let link: GNode
+  if (photo.record?.xref) link = makeNode(1, 'OBJE', photo.record.xref)
+  else {
+    // Avant GEDCOM 7, le document est décrit dans le lien : la description est recopiée
+    const file = photo.fileNode ?? child(photo.node, 'FILE')
+    const kept = photo.node.children.filter((c) => c === file || (c.tag !== 'FILE' && ['TITL', 'FORM', 'TYPE', '_TYPE'].includes(c.tag)))
+    link = makeNode(1, 'OBJE', '', kept.map((c) => relevel(structuredClone(c), 2)))
+  }
+  writeCrop(db, link, crop, true)
+  appendChild(indi, link, ['CHAN'])
+}
+
+/** La personne n'est pas (ou plus) désignée sur la photo ; un document qui était déjà sur sa fiche y reste. */
+export function untagFace(db: Database, personId: string, face: Media) {
+  const indi = indiNode(db, personId)
+  if (!indi || !face.node) return
+  if (child(face.node, FACE)?.value === 'NEW') removeMedia(db, indi, face.node)
+  else writeCrop(db, face.node, undefined)
 }
 
 // ——— Sources ———

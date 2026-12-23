@@ -4,6 +4,7 @@ import { deleteSource } from '../gedcom/edit'
 import { useEditor } from '../editor'
 import { go, href } from '../router'
 import { Empty, EventLine, PersonChip, SexDot, useDb } from './common'
+import { SurnamePage } from './SurnamePage'
 import { askConfirm } from './dialogs'
 import { SourceDialog } from './EditDialogs'
 import { Icon } from './Icon'
@@ -40,32 +41,7 @@ export function Surnames({ name }: { name?: string }) {
     return sort === 'alpha' ? all.sort((a, b) => normalize(a[0]).localeCompare(normalize(b[0]))) : all.sort((a, b) => b[1].length - a[1].length)
   }, [db, q, sort])
 
-  if (name !== undefined) {
-    const persons = [...(db.surnames.get(name) ?? [])].sort((a, b) => (a.birthYear ?? 9999) - (b.birthYear ?? 9999))
-    const years = persons.map((p) => p.birthYear).filter((y): y is number => y !== undefined)
-    return (
-      <div className="index-page">
-        <div className="toolbar">
-          <h1>
-            <a href={href('noms')} className="crumb">
-              Patronymes
-            </a>{' '}
-            › <span className="surname">{name}</span>
-          </h1>
-        </div>
-        <p className="muted">
-          {persons.length} porteur{persons.length > 1 ? 's' : ''}
-          {years.length > 0 && ` · de ${Math.min(...years)} à ${Math.max(...years)}`}
-        </p>
-        {!persons.length && <Empty>Personne ne porte ce nom dans l’arbre.</Empty>}
-        <div className="chips grid">
-          {persons.map((p) => (
-            <PersonChip key={p.id} p={p} />
-          ))}
-        </div>
-      </div>
-    )
-  }
+  if (name !== undefined) return <SurnamePage name={name} />
 
   const letters = [...new Set(list.map(([s]) => normalize(s)[0]?.toUpperCase()).filter(Boolean))]
 

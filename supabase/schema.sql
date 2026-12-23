@@ -182,6 +182,52 @@ create table if not exists public.tree_copies (
 );
 alter table public.tree_copies enable row level security;
 
+-- ——— Lien public ———
+-- Au plus un lien par arbre. Qui a le jeton lit, sans compte, la copie sans les personnes vivantes et les documents qu'elle cite.
+-- Le propriétaire crée et supprime le lien ; le jeton est toujours tiré au sort par la base.
+create table if not exists public.tree_links (
+  tree_id uuid primary key references public.trees (id) on delete cascade,
+  token uuid not null unique default gen_random_uuid(),
+  created_at timestamptz not null default now()
+);
+alter table public.tree_links enable row level security;
+revoke all on public.tree_links from anon, authenticated;
+grant select, delete on public.tree_links to authenticated;
+grant insert (tree_id) on public.tree_links to authenticated;
+
+drop policy if exists "Voir son lien public" on public.tree_links;
+create policy "Voir son lien public" on public.tree_links
+  for select using (public.is_tree_owner(tree_id));
+drop policy if exists "Créer son lien public" on public.tree_links;
+create policy "Créer son lien public" on public.tree_links
+  for insert with check (public.is_tree_owner(tree_id));
+drop policy if exists "Supprimer son lien public" on public.tree_links;
+create policy "Supprimer son lien public" on public.tree_links
+  for delete using (public.is_tree_owner(tree_id));
+
+-- L'arbre d'un lien : son nom et sa copie masquée, jamais l'arbre complet. Rien si le lien n'existe pas ou plus.
+create or replace function public.open_link(k uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('id', t.id, 'owner', t.owner, 'name', t.name, 'person_count', coalesce(c.person_count, 0), 'version', coalesce(c.version, 0), 'gedcom', c.gedcom)
+  from public.tree_links l join public.trees t on t.id = l.tree_id left join public.tree_copies c on c.tree_id = l.tree_id
+  where l.token = k
+$$;
+
+-- Document d'un arbre ouvert par un lien : le jeton doit accompagner la demande (en-tête « x-genea-link »).
+-- Sans lui, connaître ou deviner un chemin ne donne rien, et la liste des fichiers reste vide.
+create or replace function public.link_opens(t uuid, file text) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+declare
+  k text := nullif(current_setting('request.headers', true), '')::json ->> 'x-genea-link';
+begin
+  if t is null or k is null then return false; end if;
+  return exists (
+    select 1 from public.tree_links l join public.tree_copies c on c.tree_id = l.tree_id
+    where l.tree_id = t and l.token::text = lower(k) and file = any (c.files)
+  );
+end
+$$;
+
 create or replace function public.tree_role(t uuid) returns text
 language sql stable security definer set search_path = public as $$
   select case when auth.uid() is null then null else coalesce(
@@ -243,7 +289,8 @@ begin
       where c.tree_id = t and array_to_string((string_to_array(path, '/'))[3:], '/') = any (c.files)
     );
   end if;
-  return coalesce(r in ('owner', 'editor', 'contributor', 'reader'), false);
+  return coalesce(r in ('owner', 'editor', 'contributor', 'reader'), false)
+    or public.link_opens(t, array_to_string((string_to_array(path, '/'))[3:], '/'));
 end
 $$;
 
@@ -368,7 +415,8 @@ language sql stable security definer set search_path = public as $$
     a.role in ('owner', 'editor') or a.can_export,
     -- copie à refaire par qui voit l'arbre complet et peut l'écrire
     a.role in ('owner', 'editor') and c.version is distinct from a.version
-      and exists (select 1 from public.tree_members r where r.tree_id = a.id and r.role = 'restricted'),
+      and (exists (select 1 from public.tree_members r where r.tree_id = a.id and r.role = 'restricted')
+        or exists (select 1 from public.tree_links k where k.tree_id = a.id)),
     -- propositions à relire
     case when a.role in ('owner', 'editor') then (select count(*)::integer from public.tree_proposals q where q.tree_id = a.id and q.status = 'pending') else 0 end
   from (
@@ -430,5 +478,7 @@ revoke execute on function public.tree_list(uuid), public.open_tree(uuid), publi
 grant execute on function public.tree_list(uuid), public.open_tree(uuid), public.put_tree_copy(uuid, integer, text, integer, text[]),
   public.send_proposal(uuid, jsonb, text), public.withdraw_proposal(uuid), public.accept_proposal(uuid, integer, integer, text, integer, text[], text),
   public.refuse_proposal(uuid, integer, text) to authenticated;
+revoke execute on function public.open_link(uuid) from public;
+grant execute on function public.open_link(uuid) to anon, authenticated;
 -- L'application voit les nouvelles colonnes et fonctions tout de suite
 notify pgrst, 'reload schema';

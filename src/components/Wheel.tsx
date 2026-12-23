@@ -8,7 +8,7 @@ import { de, fullName, lifespan, parentsOf, unionsOf, type Database, type Person
 import { sosaNumbers } from '../gedcom/sosa'
 import { go, href } from '../router'
 import { getPref, setPref } from '../storage'
-import { AncestorPanel, BranchLegend, GenSelect } from './AncestorPanel'
+import { AncestorPanel, BranchLegend, GenSelect, useSettings } from './AncestorPanel'
 import { Empty, EventLine, PersonLink, useDb } from './common'
 import { AddPersonDialog } from './EditDialogs'
 import { TreeCanvas, type CanvasHandle } from './TreeCanvas'
@@ -223,6 +223,7 @@ export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
   const { readOnly } = useEditor()
   const [wanted, setWanted] = useState(() => Number(getPref('wheelGens')) || 6)
   const [chosen, setChosen] = useState<bigint>()
+  const { settings, settingsButton } = useSettings()
   const [adding, setAdding] = useState<{ child: Person; relation: 'father' | 'mother' } | null>(null)
   const root = db.persons.get(id)
   // Pas de couronnes vides : une seule au-delà du dernier ancêtre connu
@@ -253,12 +254,13 @@ export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
   const s = known.length > 1 ? 's' : ''
 
   return (
-    <div className="pedigree-page">
+    <div className={`pedigree-page ${settings}`}>
       <div className="toolbar">
         <h1>
           Ascendance {de(root.given)} <span className="surname">{root.surname}</span>
         </h1>
         {modes}
+        {settingsButton}
         <GenSelect
           value={gens}
           most={most}

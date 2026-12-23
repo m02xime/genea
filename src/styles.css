@@ -159,13 +159,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .brand { font-family: var(--serif); font-size: 1.25rem; font-weight: 700; color: var(--text); margin-right: 8px; white-space: nowrap; }
 .brand:hover { text-decoration: none; }
 .tabs { display: flex; gap: 2px; flex: 1; }
-.tabs-links { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.tabs-more { flex-shrink: 0; }
-.tabs-more > button { border: 0; background: none; }
-.tabs-more .account-menu { left: 0; right: auto; }
-.tabs-links a, .tabs-more > button { padding: 6px 11px; border-radius: 7px; color: var(--muted); white-space: nowrap; font-size: 0.92rem; }
-.tabs-links a:hover, .tabs-more > button:hover { background: var(--panel-2); color: var(--text); text-decoration: none; }
-.tabs-links a.on, .tabs-more > button.on, .tabs .account-menu a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.tabs-group { flex-shrink: 0; }
+.tabs-group > button { border: 0; background: none; }
+.tabs-group .account-menu { left: 0; right: auto; }
+.tabs > a, .tabs-group > button { padding: 6px 11px; border-radius: 7px; color: var(--muted); white-space: nowrap; font-size: 0.92rem; }
+.tabs > a:hover, .tabs-group > button:hover { background: var(--panel-2); color: var(--text); text-decoration: none; }
+.tabs > a.on, .tabs-group > button.on, .tabs .account-menu a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .searchbtn {
   display: flex; align-items: center; gap: 8px;
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
@@ -261,7 +260,8 @@ a.chip:hover { text-decoration: none; transform: translateY(-1px); box-shadow: v
 .occupations { margin-top: 8px; font-style: italic; color: var(--muted); }
 .person-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .btn.sosa1 { background: var(--accent-soft); color: var(--accent); cursor: default; }
-.person-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 18px; align-items: start; }
+.person-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.person-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .card { background: var(--panel); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); min-width: 0; }
 .card h3:first-of-type { margin-top: 0.2rem; }
 .union { margin-top: 0.4rem; padding-top: 0.2rem; }
@@ -413,7 +413,10 @@ a.bar-row:hover { background: var(--panel-2); text-decoration: none; }
   .searchbtn { min-width: 0; }
   .searchbtn kbd { display: none; }
   .main { padding: 16px; }
-  .person-grid { grid-template-columns: 1fr; }
+  /* Une seule colonne : les cartes des deux colonnes se remettent dans l'ordre de lecture */
+  .person-grid { grid-template-columns: minmax(0, 1fr); }
+  .person-col { display: contents; }
+  .o1 { order: 1; } .o2 { order: 2; } .o3 { order: 3; } .o4 { order: 4; } .o5 { order: 5; } .o6 { order: 6; } .o7 { order: 7; }
 }
 @media (max-width: 600px) {
   .brand span, .searchbtn-label { display: none; }
@@ -715,13 +718,15 @@ p.welcome-cloud { text-align: center; }
 .library .trees li { align-items: flex-start; }
 @media (max-width: 900px) { .treeswitch-btn { max-width: 140px; } }
 
-/* Barre du haut : les onglets ne doivent jamais disparaître (ils défilent si la place manque) */
-.tabs { min-width: 150px; }
-@media (max-width: 1700px) {
+/* Barre du haut : les menus passent sur leur propre ligne quand la place manque */
+@media (max-width: 1500px) {
+  .searchbtn { min-width: 0; }
+  .searchbtn-label, .searchbtn kbd { display: none; }
+}
+@media (max-width: 1240px) {
   .topbar { flex-wrap: wrap; row-gap: 6px; }
   .tabs { order: 10; flex-basis: 100%; }
-  .searchbtn { margin-left: auto; min-width: 0; }
-  .searchbtn-label, .searchbtn kbd { display: none; }
+  .searchbtn { margin-left: auto; }
 }
 
 .seg button:disabled { opacity: 0.4; cursor: default; }
@@ -1396,3 +1401,97 @@ del.proposal-line { border-color: var(--line); color: var(--muted); }
   .life { overflow: visible; }
   .life-info .linklike { display: none; }
 }
+
+/* ——— Accueil : pages à découvrir ——— */
+.dash-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.dash-tiles a { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); }
+.dash-tiles a:hover { border-color: var(--accent); background: var(--accent-soft); text-decoration: none; }
+.dash-tiles span { font-size: 0.8rem; color: var(--muted); }
+
+/* ——— Réglages des arbres, repliés sur téléphone ——— */
+.phone-only { display: none; }
+.settings-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+@media (max-width: 600px) {
+  .btn.phone-only { display: inline-flex; }
+  .pedigree-page:not(.show-settings) :is(.ped-moves, .gen-select, .ped-views, .wheel-legend, .desc-count) { display: none; }
+  .modal .tabs-seg { align-self: stretch; }
+  .modal .tabs-seg button { flex: 1 1 0; white-space: normal; padding: 8px 6px; line-height: 1.2; }
+}
+
+/* ——— Qui est sur la photo ——— */
+.viewer-stage { position: relative; }
+.viewer-faces { position: absolute; pointer-events: none; }
+.viewer-faces.editing { pointer-events: auto; cursor: crosshair; touch-action: none; }
+.face { position: absolute; padding: 0; background: none; border: calc(2px / var(--s, 1)) solid #fff; border-radius: calc(6px / var(--s, 1)); box-shadow: 0 0 0 calc(1px / var(--s, 1)) rgba(0, 0, 0, 0.55); pointer-events: auto; cursor: pointer; }
+.face.on, .face:hover { border-color: #ffd166; }
+.face.draft { border-style: dashed; border-color: #ffd166; pointer-events: none; }
+.face span { position: absolute; left: 50%; top: 100%; transform: translateX(-50%) scale(calc(1 / var(--s, 1))); transform-origin: top center; margin-top: calc(3px / var(--s, 1)); padding: 1px 7px; border-radius: 99px; background: rgba(0, 0, 0, 0.75); color: #fff; font-size: 0.78rem; white-space: nowrap; }
+.viewer-who { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 16px 0; color: #eee; background: #0c0c0e; }
+.viewer-who .muted { color: #aaa; }
+.viewer-who .btn .muted { color: var(--muted); }
+.viewer-who .picker { width: min(420px, 100%); }
+.viewer-likely { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.viewer-who .linklike { color: #ddd; }
+@media (max-width: 600px) { .viewer-likely:has(> .btn:nth-child(4)) { flex-wrap: nowrap; justify-content: flex-start; max-width: 100%; overflow-x: auto; } .viewer-likely .btn { flex-shrink: 0; } }
+
+/* ——— Récit de vie ——— */
+.story { white-space: pre-line; font-family: var(--serif); line-height: 1.6; }
+.modal .story-text { width: 100%; font-family: var(--serif); font-size: 1rem; line-height: 1.55; }
+@media (max-width: 600px) { .viewer-zoom:has(.viewer-zoom-level:disabled) { display: none; } }
+
+/* ——— Recensements ——— */
+.census-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 78px minmax(0, 1.2fr) auto; gap: 6px; align-items: center; width: 100%; }
+.census-row > * { min-width: 0; }
+.census-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.census-warn { color: var(--warn, #b7791f); }
+.census-years, .census-legend { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 6px 0; }
+.census-legend .census-year:not(:first-child) { margin-left: 10px; }
+.census-year { font: inherit; font-size: 0.82rem; font-variant-numeric: tabular-nums; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--line); background: none; color: var(--text); }
+button.census-year { cursor: pointer; }
+.census-year.open { border-color: var(--accent); }
+.census-year.part { border: 1px dashed var(--accent); background: var(--accent-soft); }
+.census-year.found { background: var(--accent-soft); }
+.census-year.read { color: var(--muted); text-decoration: line-through; }
+button.census-year.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.census-open { display: grid; gap: 6px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--panel-2); border-radius: 0 8px 8px 0; }
+@media (max-width: 600px) {
+  .census-row { grid-template-columns: minmax(0, 1fr) 84px auto; }
+  .census-who { grid-column: 1 / -1; }
+  .census-job { grid-column: 1 / 3; grid-row: 3; }
+  button.census-year { padding: 7px 12px; }
+}
+
+/* ——— Questions à la famille ——— */
+.print-only { display: none; }
+.questions-intro { display: block; margin-bottom: 12px; }
+.questions-intro textarea { width: 100%; font: inherit; font-size: 0.93rem; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.questions-person { padding: 8px 0; border-top: 1px solid var(--line); break-inside: avoid; }
+.questions-person h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 4px; font-size: 1rem; }
+.questions-person ul { list-style: none; margin: 0; padding: 0 0 0 22px; }
+.questions-person li { padding: 3px 0; }
+.questions-person li.off { opacity: 0.5; }
+@media print {
+  .no-print { display: none !important; }
+  .print-only { display: block; }
+  .questions-message { white-space: pre-line; }
+  .questions-person ul { padding: 0; }
+  .answer { border-bottom: 1px dotted #888; height: 26px; margin-bottom: 6px; }
+  .research:has(.questions) .toolbar { display: none !important; }
+}
+
+/* ——— Fiche d'un patronyme ——— */
+.surname-map { height: 260px; border-radius: 8px; border: 1px solid var(--line); margin-bottom: 10px; z-index: 0; }
+.bar-row.surname-place { grid-template-columns: minmax(80px, 140px) 1fr 28px 92px; }
+.surname-facts h3 { margin: 14px 0 4px; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.research .questions-person h3 { text-transform: none; letter-spacing: 0; }
+.questions-person h3 .muted { font-weight: 400; }
+.questions .card-head { flex-wrap: wrap; }
+.dash-grid + .chips.grid { margin-top: 14px; }
+@media (max-width: 600px) { .bar-row.surname-place { grid-template-columns: 96px 1fr 20px 82px; gap: 8px; } }
+
+/* ——— Lien public ——— */
+.share-link { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); justify-items: start; }
+.share-link > * { max-width: 100%; }
+.share-link input { width: 100%; }
+.share-link p { margin: 0; }
+.share-link-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

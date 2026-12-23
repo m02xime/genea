@@ -44,6 +44,8 @@ export interface Media {
   /** type de document : acte de naissance, recensement, photo… (FORM > MEDI, avec PHRASE en GEDCOM 7) */
   type?: string
   crop?: Crop
+  /** le cadrage désigne le visage de la personne sur la photo (_FACE) : le document lui-même se montre en entier */
+  face?: boolean
   /** nœud OBJE rattaché au propriétaire (individu, événement, citation, source…) */
   node?: GNode
   /** enregistrement OBJE partagé (0 @O1@ OBJE) quand le média est cité par pointeur — toujours le cas en GEDCOM 7 */
@@ -292,7 +294,8 @@ function mediaType(obje: GNode, file: GNode | undefined): string | undefined {
 
 /** Zone à afficher d'une image (lien OBJE > CROP > TOP / LEFT / WIDTH / HEIGHT, GEDCOM 7). */
 function cropOf(link: GNode): Crop | undefined {
-  const c = child(link, 'CROP')
+  // Avant GEDCOM 7, le cadrage n'a pas de balise officielle
+  const c = child(link, 'CROP') ?? child(link, '_CROP')
   const num = (tag: string) => {
     const v = Number(val(c, tag))
     return Number.isFinite(v) && v > 0 ? v : undefined
@@ -380,13 +383,14 @@ export function buildDatabase(roots: GNode[]): Database {
       const prim = val(o, '_PRIM') ?? val(record, '_PRIM')
       // GEDCOM 7 : le lien peut porter son propre titre (prioritaire) et un cadrage de l'image
       const linkTitle = record ? val(o, 'TITL') : undefined
-      const crop = record ? cropOf(o) : undefined
+      const crop = cropOf(o)
       return filesOf(record ?? o).map((m, i) => ({
         ...m,
         title: i === 0 ? linkTitle ?? m.title : m.title ?? linkTitle,
         // la photo principale et le cadrage désignent le premier fichier de l'objet
         primary: i === 0 && /^y/i.test(prim ?? ''),
         crop: i === 0 ? crop : undefined,
+        face: i === 0 && crop && child(o, '_FACE') ? true : undefined,
         node: o,
         record,
       }))

@@ -26,6 +26,8 @@ export function albumOf(db: Database): AlbumItem[] {
         items.set(m.file, { m, owner, persons: [...persons], context, year, search: '' })
         continue
       }
+      // La description du document lui-même passe avant celle qui ne sert qu'à désigner un visage
+      if (known.m.face && !m.face) Object.assign(known, { m, owner })
       for (const p of persons) if (!known.persons.includes(p)) known.persons.push(p)
       known.context ??= context
       known.year ??= year

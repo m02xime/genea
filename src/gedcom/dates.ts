@@ -16,6 +16,13 @@ export interface GDate {
 export const yearLabel = (d: GDate | undefined) =>
   d?.year === undefined ? undefined : `${d.mark ?? (d.approx ? '~' : '')}${d.year}`
 
+/** Date dans une phrase : « né le 14 février 1921 », « né en 1921 », « né vers 1921 ». */
+export const inSentence = (text: string) =>
+  /^\d{1,2}(er)?\s+\D/.test(text) ? `le ${text}` : /^(\d{3,4}(\s|$)|(janv|févr|mars|avril|mai|juin|juil|août|sept|oct|nov|déc))/.test(text) ? `en ${text}` : text
+
+/** Les repères « ~ », « < » et « > » s'écrivent en toutes lettres dans un texte suivi. */
+export const inWords = (s: string) => s.replace(/~\s*/g, 'vers ').replace(/<\s*/g, 'avant ').replace(/>\s*/g, 'après ')
+
 const MONTHS: Record<string, number> = {
   JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12,
 }

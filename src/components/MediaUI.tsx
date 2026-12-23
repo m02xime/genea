@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { addMedia, removeMedia, writeMedia } from '../gedcom/edit'
-import type { Crop, Database, Media } from '../gedcom/model'
+import { addMedia, canFrame, removeMedia, tagFace, untagFace, writeMedia } from '../gedcom/edit'
+import { facesOn } from '../gedcom/faces'
+import { fullName, lifespan, parentsOf, siblingsOf, unionsOf, type Crop, type Database, type Media, type Person } from '../gedcom/model'
 import type { GNode } from '../gedcom/parse'
 import { useEditor } from '../editor'
 import { baseName, canOpen, displayUrl, formOf, isImage, isPdf, mediaPath, releaseUrl, servedType, storeMedia, useMediaUrl } from '../media'
-import { Field, Modal, openOnKey } from './forms'
+import { href } from '../router'
+import { useDb } from './common'
+import { Field, Modal, openOnKey, PersonPicker } from './forms'
 
 const titleOf = (m: Media) => m.title || baseName(m.file)
 
@@ -89,7 +92,7 @@ export function useCropped(url: string | null | undefined, crop?: Crop): string 
 
 export function MediaThumb({ media, onClick, context, small }: { media: Media; onClick: () => void; context?: string; small?: boolean }) {
   const img = isImage(media.file, media.form)
-  const url = useCropped(useMediaUrl(media.file), img ? media.crop : undefined)
+  const url = useCropped(useMediaUrl(media.file), img && !media.face ? media.crop : undefined)
   return (
     <button
       type="button"
@@ -133,6 +136,15 @@ interface View {
 const FIT: View = { s: 1, x: 0, y: 0 }
 const STEP = 1.5
 
+interface Frame {
+  left: number
+  top: number
+  width: number
+  height: number
+  w: number
+  h: number
+}
+
 /**
  * Zoom et déplacement de l'image dans la visionneuse : molette, pincement, double-clic, glisser, touches + − 0.
  * Le CSS ajuste l'image entière à l'écran ; l'agrandissement n'est qu'une transformation ajoutée par-dessus.
@@ -146,6 +158,8 @@ function useZoom(key: unknown) {
   const [view, setView] = useState(FIT)
   /** taille de l'image ajustée, rapportée à sa taille réelle (pour afficher le pourcentage) */
   const [fit, setFit] = useState(1)
+  /** place de l'image ajustée dans la scène, et sa taille réelle */
+  const [frame, setFrame] = useState<Frame>()
 
   // Ces fonctions ne lisent que des références : elles restent les mêmes d'un rendu à l'autre
   const api = useMemo(() => {
@@ -179,7 +193,11 @@ function useZoom(key: unknown) {
         return clamp({ s: v.s * k, x: px - (px - v.x) * k, y: py - (py - v.y) * k })
       })
     const move = (dx: number, dy: number) => setView((v) => clamp({ ...v, x: v.x + dx, y: v.y + dy }))
-    const measure = () => setFit(1 / real())
+    const measure = () => {
+      const el = image.current
+      setFit(1 / real())
+      setFrame(el && el.naturalWidth ? { left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight, w: el.naturalWidth, h: el.naturalHeight } : undefined)
+    }
     return { real, clamp, zoomAt, move, measure, reset: () => setView(FIT) }
   }, [])
 
@@ -204,10 +222,12 @@ function useZoom(key: unknown) {
       api.measure()
     }
     box.addEventListener('wheel', onWheel, { passive: false })
-    window.addEventListener('resize', onResize)
+    // La barre du bas change aussi la hauteur de la scène
+    const watch = new ResizeObserver(onResize)
+    watch.observe(box)
     return () => {
       box.removeEventListener('wheel', onWheel)
-      window.removeEventListener('resize', onResize)
+      watch.disconnect()
     }
   }, [api, mounted])
 
@@ -242,30 +262,63 @@ function useZoom(key: unknown) {
     stage.current = el
     setMounted(!!el)
   }, [])
-  return { view, fit, stageRef, image, handlers, zoomAt: api.zoomAt, reset: api.reset }
+  return { view, fit, frame, stageRef, image, handlers, zoomAt: api.zoomAt, reset: api.reset }
 }
 
+/** Proches des personnes déjà désignées, ou de celles à qui la photo est rattachée : les premières à proposer. */
+function likely(db: Database, file: string, named: Set<string>): Person[] {
+  const from = [...db.persons.values()].filter((p) => p.media.some((m) => m.file === file) || p.events.some((e) => e.media.some((m) => m.file === file)))
+  for (const f of db.families.values())
+    if (f.events.some((e) => e.media.some((m) => m.file === file))) for (const id of [f.husb, f.wife]) if (id && db.persons.has(id)) from.push(db.persons.get(id)!)
+  const near = from.flatMap((p) => {
+    const { father, mother } = parentsOf(db, p)
+    return [...unionsOf(db, p).flatMap((u) => [u.spouse, ...u.children]), father, mother, ...siblingsOf(db, p)]
+  })
+  return [...new Set([...from, ...near])].filter((p): p is Person => !!p && !named.has(p.id)).slice(0, 8)
+}
+
+const pct = (v: number) => `${v * 100}%`
+
 export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[]; start: number; onClose: () => void; onEdit: (m: Media) => void }) {
-  const [i, setI] = useState(start)
+  const db = useDb()
+  const editor = useEditor()
+  const [at, setAt] = useState({ i: start, file: items[start]?.file })
+  // Désigner quelqu'un peut ajouter la photo à la liste affichée : on reste sur la même
+  const i = items[at.i]?.file === at.file ? at.i : Math.max(0, items.findIndex((x) => x.file === at.file))
+  const setI = (n: number) => {
+    setAt({ i: n, file: items[n].file })
+    setDraft(undefined)
+    setPicked(undefined)
+  }
   const m = items[i]
+  /** cadres des visages affichés */
+  const [who, setWho] = useState(false)
+  /** cadre en cours de tracé, en fractions de l'image */
+  const [draft, setDraft] = useState<{ x: number; y: number; w: number; h: number; done?: boolean }>()
+  const from = useRef<{ x: number; y: number }>()
+  const [picked, setPicked] = useState<string>()
   const url = useMediaUrl(m?.file)
   const zoom = useZoom(`${i}|${url}`)
   const { zoomAt, reset } = zoom
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') return onClose()
+      if (e.key === 'Escape') {
+        if (!draft && !picked) return onClose()
+        setDraft(undefined)
+        return setPicked(undefined)
+      }
       // Saisie en cours dans une fenêtre ouverte par-dessus : les touches lui reviennent
       if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select')) return
-      if (e.key === 'ArrowRight') setI((x) => (x + 1) % items.length)
-      else if (e.key === 'ArrowLeft') setI((x) => (x - 1 + items.length) % items.length)
+      if (e.key === 'ArrowRight') setI((i + 1) % items.length)
+      else if (e.key === 'ArrowLeft') setI((i - 1 + items.length) % items.length)
       else if (e.key === '+' || e.key === '=') zoomAt(STEP)
       else if (e.key === '-') zoomAt(1 / STEP)
       else if (e.key === '0') reset()
     }
     window.addEventListener('keydown', on)
     return () => window.removeEventListener('keydown', on)
-  }, [items.length, onClose, zoomAt, reset])
+  }) // la position et le tracé changent à chaque rendu
 
   if (!m) return null
   // Fichier local : son contenu réel décide de l'affichage (un cadre ne reçoit qu'un vrai PDF), pas l'étiquette du GEDCOM.
@@ -274,6 +327,51 @@ export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[];
   const pdf = type ? type === 'application/pdf' : !!url && /^https?:/i.test(url) && isPdf(m.file, m.form)
   const img = !pdf && (!!type?.startsWith('image/') || isImage(m.file, m.form))
   const name = baseName(m.file)
+  const faces = img ? facesOn(db, m.file) : []
+  const face = faces.find((f) => f.p.id === picked)
+  const { frame } = zoom
+  const editing = who && !editor.readOnly && canFrame(m)
+  /** position du pointeur dans l'image, de 0 à 1 */
+  const spot = (e: React.PointerEvent) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const unit = (v: number) => Math.min(1, Math.max(0, v))
+    return { x: unit((e.clientX - r.left) / r.width), y: unit((e.clientY - r.top) / r.height) }
+  }
+  const box = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) })
+  const drawing = {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.target !== e.currentTarget) return
+      e.currentTarget.setPointerCapture(e.pointerId)
+      from.current = spot(e)
+      setPicked(undefined)
+      setDraft({ ...from.current, w: 0, h: 0 })
+    },
+    onPointerMove: (e: React.PointerEvent) => from.current && setDraft(box(from.current, spot(e))),
+    onPointerUp: (e: React.PointerEvent) => {
+      if (!from.current || !frame) return
+      const drawn = box(from.current, spot(e))
+      from.current = undefined
+      if (drawn.w * frame.w >= 12 && drawn.h * frame.h >= 12) return setDraft({ ...drawn, done: true })
+      // Simple appui : un cadre de taille courante autour du point
+      const side = Math.min(frame.w, frame.h) * 0.16
+      const w = side / frame.w, h = (side * 1.2) / frame.h
+      setDraft({ x: Math.min(1 - w, Math.max(0, drawn.x - w / 2)), y: Math.min(1 - h, Math.max(0, drawn.y - h / 2)), w, h, done: true })
+    },
+    onPointerCancel: () => {
+      from.current = undefined
+      setDraft(undefined)
+    },
+  }
+  const tag = (p: Person) => {
+    if (!draft || !frame) return
+    const crop = { left: draft.x * frame.w, top: draft.y * frame.h, width: draft.w * frame.w, height: draft.h * frame.h }
+    editor.apply(`${fullName(p)} sur la photo`, (d) => tagFace(d, p.id, m, crop, p.media.find((x) => x.file === m.file && canFrame(x))))
+    setDraft(undefined)
+  }
+  const untag = () => {
+    if (face) editor.apply(`${fullName(face.p)} : visage retiré`, (d) => untagFace(d, face.p.id, face.m))
+    setPicked(undefined)
+  }
   return (
     <div className="viewer" onMouseDown={onClose}>
       <div className="viewer-stage" ref={zoom.stageRef} onMouseDown={(e) => e.stopPropagation()}>
@@ -300,7 +398,65 @@ export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[];
             📎 {url && /^https?:/i.test(url) ? 'Ouvrir' : 'Télécharger'} {name}
           </a>
         )}
+        {url && img && who && frame && (
+          <div
+            className={`viewer-faces ${editing ? 'editing' : ''}`}
+            style={{ left: frame.left, top: frame.top, width: frame.width, height: frame.height, transform: `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.s})`, '--s': zoom.view.s } as React.CSSProperties}
+            {...(editing ? drawing : {})}
+          >
+            {faces.map(({ p, crop }) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`face ${picked === p.id ? 'on' : ''}`}
+                style={{ left: pct(crop.left / frame.w), top: pct(crop.top / frame.h), width: pct(crop.width / frame.w), height: pct(crop.height / frame.h) }}
+                onClick={() => {
+                  setDraft(undefined)
+                  setPicked(picked === p.id ? undefined : p.id)
+                }}
+                aria-label={fullName(p)}
+              >
+                <span>{p.given.split(' ')[0] || p.surname}</span>
+              </button>
+            ))}
+            {draft && <span className="face draft" style={{ left: pct(draft.x), top: pct(draft.y), width: pct(draft.w), height: pct(draft.h) }} />}
+          </div>
+        )}
       </div>
+      {who && (draft?.done || face || editing) && (
+        <div className="viewer-who" onMouseDown={(e) => e.stopPropagation()}>
+          {draft?.done ? (
+            <>
+              <b>Qui est-ce ?</b>
+              <div className="viewer-likely">
+                {likely(db, m.file, new Set(faces.map((f) => f.p.id))).map((p) => (
+                  <button key={p.id} type="button" className="btn small" onClick={() => tag(p)}>
+                    {fullName(p)} <span className="muted">{lifespan(p)}</span>
+                  </button>
+                ))}
+              </div>
+              <PersonPicker onPick={tag} focus={window.matchMedia('(hover: hover)').matches} />
+              <button type="button" className="linklike small" onClick={() => setDraft(undefined)}>
+                Annuler
+              </button>
+            </>
+          ) : face ? (
+            <div className="viewer-likely">
+              <b>{fullName(face.p)}</b> <span className="muted">{lifespan(face.p)}</span>
+              <a className="btn small" href={href('fiche', face.p.id)} onClick={onClose}>
+                Ouvrir la fiche
+              </a>
+              {!editor.readOnly && (
+                <button type="button" className="btn small" onClick={untag}>
+                  Retirer ce cadre
+                </button>
+              )}
+            </div>
+          ) : (
+            <span className="small">Entourez un visage, ou touchez-le, puis dites qui c’est : la photo rejoindra sa fiche.</span>
+          )}
+        </div>
+      )}
       <div className="viewer-bar" onMouseDown={(e) => e.stopPropagation()}>
         {items.length > 1 && (
           <button className="iconbtn" onClick={() => setI((i - 1 + items.length) % items.length)} title="Précédent (←)">
@@ -314,6 +470,20 @@ export function MediaViewer({ items, start, onClose, onEdit }: { items: Media[];
         {items.length > 1 && (
           <button className="iconbtn" onClick={() => setI((i + 1) % items.length)} title="Suivant (→)">
             ›
+          </button>
+        )}
+        {url && img && (faces.length > 0 || (!editor.readOnly && canFrame(m))) && (
+          <button
+            type="button"
+            className={`btn small ${who ? 'primary' : ''}`}
+            aria-pressed={who}
+            onClick={() => {
+              setWho(!who)
+              setDraft(undefined)
+              setPicked(undefined)
+            }}
+          >
+            Qui est-ce ?{faces.length > 0 && ` (${faces.length})`}
           </button>
         )}
         {url && img && (

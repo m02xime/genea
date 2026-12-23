@@ -2,7 +2,7 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
 /** Fichiers de public/ utiles sans réseau. */
-const PUBLIC = ['exemple.ged', 'manifest.webmanifest', 'icone-180.png', 'icone-192.png', 'icone-512.png']
+const PUBLIC = ['exemple.ged', ...['acte-412', 'famille-1957', 'jeanne-1946', 'lucien-1945', 'mariage-1916'].map((n) => `exemple/${n}.jpg`), 'manifest.webmanifest', 'icone-180.png', 'icone-192.png', 'icone-512.png']
 
 /**
  * Écrit sw.js, qui garde l'application sur l'appareil pour l'ouvrir sans réseau.
