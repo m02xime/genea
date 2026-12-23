@@ -1,6 +1,8 @@
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEditor } from '../editor'
+import { placeByHand } from '../gedcom/edit'
 import { splitPlace, type GEvent, type LatLon } from '../gedcom/model'
 import { lineageMembers } from '../gedcom/sosa'
 import { geocodePlaces, loadGeoCache, type GeoCache, type GeoProgress } from '../geo'
@@ -59,7 +61,10 @@ interface Point {
 /** Carte du monde des lieux cités dans l'arbre ; avec `personId`, le parcours de cette personne. */
 export function MapView({ focus, personId }: { focus?: string; personId?: string }) {
   const db = useDb()
+  const editor = useEditor()
   const dark = useDarkMode()
+  /** lieu que le prochain clic sur la carte va placer */
+  const [placing, setPlacing] = useState<string>()
   const [kind, setKind] = useState<Kind>('all')
   const [lineage, setLineageState] = useLineage('mapLineage')
   const person = personId ? db.persons.get(personId) : undefined
@@ -166,6 +171,15 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
     }
     const color = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#2f6f5e'
     let focused: L.CircleMarker | undefined
+    const popup = (p: Point, html: string) => {
+      const box = document.createElement('div')
+      box.innerHTML = html
+      const move = box.appendChild(document.createElement('button'))
+      move.className = 'linklike small'
+      move.textContent = 'Mal placé ? Déplacer à la main'
+      move.onclick = () => setPlacing(p.key)
+      return box
+    }
     for (const p of located) {
       const pp = splitPlace(p.key)
       const details = [...p.byLabel.entries()].sort((a, b) => b[1] - a[1]).map(([l, n]) => `${n} ${esc(plural(l.toLowerCase(), n))}`).join(' · ')
@@ -178,11 +192,9 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
         fillOpacity: 0.45,
       })
         .bindTooltip(`${esc(pp.name)} (${p.count})`, { direction: 'top' })
-        .bindPopup(
-          `<div class="map-popup"><b>${esc(pp.name)}</b>${pp.context ? `<div class="muted">${esc(pp.full.slice(pp.name.length + 2))}</div>` : ''}` +
+        .bindPopup(() => popup(p, `<div class="map-popup"><b>${esc(pp.name)}</b>${pp.context ? `<div class="muted">${esc(pp.full.slice(pp.name.length + 2))}</div>` : ''}` +
             `<div>${details}</div>${period ? `<div class="muted">${period}</div>` : ''}` +
-            `<a href="${href('lieux', p.key)}">Voir les ${p.count} événement${p.count > 1 ? 's' : ''} →</a></div>`,
-        )
+            `<a href="${href('lieux', p.key)}">Voir les ${p.count} événement${p.count > 1 ? 's' : ''} →</a></div>`))
         .addTo(g)
       if (p.key === focus) focused = marker
     }
@@ -197,6 +209,28 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
   }, [located, focus, busy, routes])
 
   useEffect(() => () => abort.current?.abort(), [])
+
+  // Placer un lieu à la main : le prochain clic sur la carte donne ses coordonnées
+  useEffect(() => {
+    const m = ready
+    if (!m || !placing) return
+    const box = m.getContainer()
+    const put = (e: L.LeafletMouseEvent) => {
+      const { lat, lng } = e.latlng.wrap()
+      editor.apply(`${splitPlace(placing).name} placé sur la carte`, (d) => placeByHand(d, placing, [lat, lng]))
+      setPlacing(undefined)
+    }
+    const cancel = (e: KeyboardEvent) => e.key === 'Escape' && setPlacing(undefined)
+    m.closePopup()
+    m.on('click', put)
+    window.addEventListener('keydown', cancel)
+    box.classList.add('placing')
+    return () => {
+      m.off('click', put)
+      window.removeEventListener('keydown', cancel)
+      box.classList.remove('placing')
+    }
+  }, [placing, ready, editor])
 
   const start = () => {
     const ctrl = new AbortController()
@@ -286,6 +320,16 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
         )
       )}
 
+      {placing && (
+        <div className="geo-banner" role="status">
+          <span>
+            Cliquez sur la carte à l’endroit de <b>{placing}</b>. La position sera enregistrée dans l’arbre.
+          </span>
+          <button className="btn" onClick={() => setPlacing(undefined)}>
+            Annuler
+          </button>
+        </div>
+      )}
       {ready && person && <PersonRoute map={ready} coords={coords} person={person} />}
       {ready && moving && !person && <AncestorMoves map={ready} coords={coords} dark={dark} />}
       <div className={`map ${dark ? 'map-dark' : ''}`} ref={el} />
@@ -298,9 +342,14 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
             <details className="inline-details">
               <summary>{notFound.length} introuvable{notFound.length > 1 ? 's' : ''}</summary>
               {notFound.map((p) => (
-                <a key={p.key} href={href('lieux', p.key)}>
-                  {p.key}
-                </a>
+                <span key={p.key} className="not-found">
+                  <a href={href('lieux', p.key)}>{p.key}</a>
+                  {!routes && (
+                    <button className="linklike small" onClick={() => setPlacing(p.key)}>
+                      placer à la main
+                    </button>
+                  )}
+                </span>
               ))}
             </details>
           </>

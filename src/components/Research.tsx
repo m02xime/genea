@@ -1,25 +1,32 @@
 import { useDeferredValue, useMemo, useState } from 'react'
 import { useEditor } from '../editor'
+import type { RecordKind } from '../gedcom/act'
 import { ACT_KINDS, readJournal, RESULTS, type Reading } from '../gedcom/journal'
 import { fullName, lifespan, normalize, splitPlace } from '../gedcom/model'
 import { clueText, periodText } from '../gedcom/period'
-import { GAP_COLUMNS, GAP_KEYS, gapKey, gapsOf, missingActs, researchFront, type Act, type Front as FrontRow, type GapColumn, type GapRow, type GapState } from '../gedcom/research'
+import { GAP_COLUMNS, GAP_KEYS, gapKey, gapsOf, researchFront, type Act, type Front as FrontRow, type GapColumn, type GapRow, type GapState } from '../gedcom/research'
 import { lineageMembers, sosaNumbers, sosaRoot } from '../gedcom/sosa'
 import { go, href } from '../router'
 import { getPref, setPref } from '../storage'
+import { ActDialog, type ActStart } from './ActDialog'
 import { Empty, Place, SexDot, useDb } from './common'
+import { Enigmas } from './Enigmas'
 import { emptyReading, JournalDialog } from './JournalDialog'
 import { LineageSeg, useLineage } from './Lineage'
+import { actsOf, Sites } from './Sites'
 
 const PAGE = 50
 const TABS = [
   ['front', 'Prochains actes'],
   ['actes', 'Actes manquants'],
+  ['sites', 'Sites en ligne'],
   ['lacunes', 'Lacunes'],
+  ['enigmes', 'Énigmes'],
   ['journal', 'Journal'],
 ] as const
 export type ResearchTab = (typeof TABS)[number][0]
-export const researchTab = (arg?: string): ResearchTab => TABS.find(([t]) => t === arg)?.[0] ?? 'front'
+/** « enigmes:@I1@ » : l'onglet, puis la personne sur qui ouvrir un dossier. */
+export const researchTab = (arg?: string): ResearchTab => TABS.find(([t]) => t === arg?.split(':')[0])?.[0] ?? 'front'
 
 /** Informations que l'utilisateur a renoncé à trouver (« personne:colonne »), propres à chaque arbre. */
 export function readGapsIgnored(treeId?: string): Set<string> {
@@ -32,18 +39,20 @@ export function readGapsIgnored(treeId?: string): Set<string> {
 
 const fmt = (n: number) => n.toLocaleString('fr-FR')
 /** Tous les mots cherchés se trouvent dans l'un ou l'autre des textes. */
-const matches = (q: string, ...texts: (string | undefined)[]) => {
+export const matches = (q: string, ...texts: (string | undefined)[]) => {
   const words = normalize(q).split(/\s+/).filter(Boolean)
   if (!words.length) return true
   const all = normalize(texts.filter(Boolean).join(' '))
   return words.every((w) => all.includes(w))
 }
 
-interface Common {
+export interface Common {
   ignored: Set<string>
   journal: Reading[]
   toggle: (keys: string[], on: boolean) => void
   onRead: (r: Reading) => void
+  /** ouvre la saisie de l'acte trouvé */
+  onEnter: (a: Act) => void
   q: string
 }
 
@@ -56,7 +65,7 @@ function More({ shown, total, onMore }: { shown: number; total: number; onMore: 
 }
 
 /** Un acte à chercher : quoi, quand, où, et ce qui permet de le dire. */
-function ActLine({ act, onRead, named }: { act: Act; onRead: (r: Reading) => void; named?: boolean }) {
+export function ActLine({ act, onRead, onEnter, named, tree }: { act: Act; named?: boolean; /** autre arbre : ses fiches ne s'ouvrent pas d'ici */ tree?: string } & Pick<Common, 'onRead' | 'onEnter'>) {
   const when = periodText(act.when)
   const last = act.readings[0]
   const note = () => {
@@ -76,9 +85,10 @@ function ActLine({ act, onRead, named }: { act: Act; onRead: (r: Reading) => voi
             {act.about.map((p, i) => (
               <span key={p.id}>
                 {i > 0 && ' et '}
-                <a href={href('fiche', p.id)}>{fullName(p)}</a>
+                {tree ? fullName(p) : <a href={href('fiche', p.id)}>{fullName(p)}</a>}
               </span>
             ))}
+            {tree && <span className="muted small"> (arbre « {tree} »)</span>}
           </>
         )}
         {when ? <> · {act.known && !act.clues.length ? act.known : when}</> : <span className="muted"> · date inconnue</span>}
@@ -86,7 +96,7 @@ function ActLine({ act, onRead, named }: { act: Act; onRead: (r: Reading) => voi
           <>
             {' '}
             · {act.placeWhy && <span className="muted">à essayer : </span>}
-            <Place place={act.place} />
+            {tree ? splitPlace(act.place).name : <Place place={act.place} />}
           </>
         ) : (
           <span className="muted"> · lieu inconnu</span>
@@ -107,14 +117,21 @@ function ActLine({ act, onRead, named }: { act: Act; onRead: (r: Reading) => voi
           </div>
         )}
       </div>
-      <button className="btn small" title="Noter dans le journal que ce registre a été lu" onClick={note}>
-        Noter une lecture
-      </button>
+      {!tree && (
+        <div className="act-buttons">
+          <button className="btn small" title="L’acte est trouvé : saisir ce qu’il dit" onClick={() => onEnter(act)}>
+            Saisir l’acte
+          </button>
+          <button className="btn small" title="Noter dans le journal que ce registre a été lu" onClick={note}>
+            Noter une lecture
+          </button>
+        </div>
+      )}
     </div>
   )
 }
 
-function Front({ ignored, journal, toggle, onRead, q }: Common) {
+function Front({ ignored, journal, toggle, onRead, onEnter, q }: Common) {
   const db = useDb()
   const [lineage, setLineage] = useLineage()
   const [limit, setLimit] = useState(PAGE)
@@ -146,9 +163,12 @@ function Front({ ignored, journal, toggle, onRead, q }: Common) {
                   <button className="linklike small" title="Ses parents resteront inconnus : ne plus proposer cette personne" onClick={() => toggle(both(f), true)}>
                     Ne plus chercher
                   </button>
+                  <a className="small" href={href('recherche', `enigmes:${f.person.id}`)} title="Poser la question, les hypothèses et les indices">
+                    Ouvrir une énigme
+                  </a>
                 </div>
                 {f.acts.map((a) => (
-                  <ActLine key={a.key} act={a} onRead={onRead} />
+                  <ActLine key={a.key} act={a} onRead={onRead} onEnter={onEnter} />
                 ))}
                 {!f.acts.length && (
                   <p className="muted small">Ses actes connus sont déjà cités : relisez-les, ou cherchez du côté des frères et sœurs, des témoins et des contrats de mariage.</p>
@@ -191,21 +211,13 @@ function groupName(a: Act, by: Group): string {
   return `${decade} – ${decade + 9}`
 }
 
-function Missing({ ignored, journal, onRead, q }: Common) {
+function Missing({ ignored, journal, onRead, onEnter, q }: Common) {
   const db = useDb()
   const [lineage, setLineage] = useLineage()
   const [kind, setKind] = useState('')
   const [group, setGroup] = useState<Group>('commune')
   const [limit, setLimit] = useState(20)
-  const acts = useMemo(() => {
-    const members = lineageMembers(db, lineage)
-    const seen = new Set<string>()
-    // Le mariage d'un couple est trouvé deux fois, une par époux
-    return db.personList
-      .filter((p) => !members || members.has(p.id))
-      .flatMap((p) => missingActs(db, p, ignored, journal))
-      .filter((a) => !seen.has(a.key) && !!seen.add(a.key))
-  }, [db, lineage, ignored, journal])
+  const acts = useMemo(() => actsOf(db, ignored, journal, lineage), [db, lineage, ignored, journal])
   const groups = useMemo(() => {
     const out = new Map<string, Act[]>()
     for (const a of acts) {
@@ -247,14 +259,14 @@ function Missing({ ignored, journal, onRead, q }: Common) {
       </p>
       {!total && <Empty>Aucun acte manquant ici.</Empty>}
       {groups.slice(0, limit).map(([title, list]) => (
-        <ActGroup key={title} title={title} list={list} onRead={onRead} />
+        <ActGroup key={title} title={title} list={list} onRead={onRead} onEnter={onEnter} />
       ))}
       <More shown={limit} total={groups.length} onMore={() => setLimit(limit + 50)} />
     </>
   )
 }
 
-function ActGroup({ title, list, onRead }: { title: string; list: Act[]; onRead: (r: Reading) => void }) {
+function ActGroup({ title, list, onRead, onEnter }: { title: string; list: Act[] } & Pick<Common, 'onRead' | 'onEnter'>) {
   const [limit, setLimit] = useState(20)
   const at = (a: Act) => a.when.min ?? a.when.max ?? 9999
   const sorted = [...list].sort((a, b) => Number(a.closed) - Number(b.closed) || at(a) - at(b))
@@ -264,7 +276,7 @@ function ActGroup({ title, list, onRead }: { title: string; list: Act[]; onRead:
         {title} <span className="count">{fmt(list.length)}</span>
       </h2>
       {sorted.slice(0, limit).map((a) => (
-        <ActLine key={a.key} act={a} onRead={onRead} named />
+        <ActLine key={a.key} act={a} onRead={onRead} onEnter={onEnter} named />
       ))}
       <More shown={limit} total={list.length} onMore={() => setLimit(limit + 100)} />
     </section>
@@ -283,7 +295,16 @@ const DATED = ['naissance', 'mariage', 'deces'] as const
 /** Un texte qui commence par = + - @ serait pris pour une formule par le tableur. */
 const csvCell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`
 
-function gapsCsv(list: GapRow[]): string {
+export function downloadCsv(name: string, lines: string[][]) {
+  const a = document.createElement('a')
+  // Marque d'ordre des octets : sans elle, Excel lit mal les accents
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.map((l) => l.map(csvCell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }))
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+function gapsCsv(list: GapRow[]): string[][] {
   const head = ['Sosa', 'Nom', 'Prénoms', 'Dates', ...GAP_KEYS.map((k) => GAP_COLUMNS[k]), 'Naissance probable', 'Mariage probable', 'Décès probable']
   const lines = list.map((r) => [
     r.sosa?.toString() ?? '',
@@ -293,7 +314,7 @@ function gapsCsv(list: GapRow[]): string {
     ...GAP_KEYS.map((k) => STATES[r[k].state][1]),
     ...DATED.map((k) => (r[k].state !== 'ignore' && r[k].period ? periodText(r[k].period!) : '')),
   ])
-  return [head, ...lines].map((l) => l.map(csvCell).join(';')).join('\r\n')
+  return [head, ...lines]
 }
 
 function Gaps({ ignored, toggle, q }: Common) {
@@ -321,12 +342,7 @@ function Gaps({ ignored, toggle, q }: Common) {
   }, [rows, column, sort, q])
 
   const exportCsv = () => {
-    const a = document.createElement('a')
-    // Marque d'ordre des octets : sans elle, Excel lit mal les accents
-    a.href = URL.createObjectURL(new Blob(['\ufeff' + gapsCsv(list)], { type: 'text/csv;charset=utf-8' }))
-    a.download = 'lacunes.csv'
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    downloadCsv('lacunes.csv', gapsCsv(list))
     editor.toast(`Tableau exporté : ${fmt(list.length)} personne${list.length > 1 ? 's' : ''}`)
   }
 
@@ -438,7 +454,38 @@ function Gaps({ ignored, toggle, q }: Common) {
 }
 
 /** Un lien du journal n'est ouvrable que si c'est une adresse web. */
-const isWeb = (url: string) => /^https?:\/\//i.test(url)
+export const isWeb = (url: string) => /^https?:\/\//i.test(url)
+
+const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.']
+
+/** Actes trouvés, mois par mois, sur un an. */
+function FoundByMonth({ journal }: { journal: Reading[] }) {
+  const now = new Date()
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1)
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    return { key, label: MONTHS[d.getMonth()], year: d.getFullYear(), n: journal.filter((r) => r.result === 'trouve' && r.day.startsWith(key)).length }
+  })
+  const most = Math.max(...months.map((m) => m.n))
+  if (!most) return null
+  const total = months.reduce((n, m) => n + m.n, 0)
+  return (
+    <section className="card">
+      <h2>
+        Actes trouvés sur douze mois <span className="count">{fmt(total)}</span>
+      </h2>
+      <ol className="months">
+        {months.map((m) => (
+          <li key={m.key} title={`${m.label} ${m.year} : ${fmt(m.n)} trouvé${m.n > 1 ? 's' : ''}`}>
+            <span className="months-n">{m.n || ''}</span>
+            <span className="months-bar" style={{ height: `${(m.n / most) * 72}px` }} />
+            <span className="muted">{m.label}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
 
 function Journal({ journal, onRead, q }: Common) {
   const db = useDb()
@@ -460,6 +507,7 @@ function Journal({ journal, onRead, q }: Common) {
           + Registre lu
         </button>
       </div>
+      <FoundByMonth journal={journal} />
       <section className="card">
         <p className="muted small">
           Les registres que vous avez lus, même sans rien y trouver : les prochains actes en tiennent compte. Le journal est enregistré dans l’arbre ; les personnes avec qui vous partagez l’arbre le voient aussi.
@@ -508,10 +556,11 @@ function Journal({ journal, onRead, q }: Common) {
 }
 
 /** Recherche en archives : quoi chercher ensuite, ce qui manque, ce qui a déjà été lu. */
-export function Research({ treeId, tab }: { treeId?: string; tab: ResearchTab }) {
+export function Research({ treeId, tab, about }: { treeId?: string; tab: ResearchTab; /** personne sur qui ouvrir une énigme */ about?: string }) {
   const db = useDb()
   const [ignored, setIgnored] = useState(() => readGapsIgnored(treeId))
   const [reading, setReading] = useState<Reading | null>(null)
+  const [entering, setEntering] = useState<ActStart | null>(null)
   const [text, setText] = useState('')
   const q = useDeferredValue(text)
   const journal = useMemo(() => readJournal(db), [db])
@@ -524,7 +573,9 @@ export function Research({ treeId, tab }: { treeId?: string; tab: ResearchTab })
     setIgnored(next)
     setPref(`gapsOk:${treeId}`, next.size ? JSON.stringify([...next]) : null)
   }
-  const Tab = { front: Front, actes: Missing, lacunes: Gaps, journal: Journal }[tab]
+  const enter = (a: Act) => setEntering({ kind: a.kind as RecordKind, personId: a.about[0].id, familyId: a.family?.id, place: a.placeWhy ? '' : a.place })
+  const common: Common = { ignored, journal, toggle, onRead: setReading, onEnter: enter, q }
+  const Tab = { front: Front, actes: Missing, lacunes: Gaps, journal: Journal, sites: undefined, enigmes: undefined }[tab]
   return (
     <div className="index-page checks research">
       <div className="toolbar">
@@ -539,7 +590,10 @@ export function Research({ treeId, tab }: { treeId?: string; tab: ResearchTab })
           ))}
         </div>
       </div>
-      <Tab ignored={ignored} journal={journal} toggle={toggle} onRead={setReading} q={q} />
+      {Tab && <Tab {...common} />}
+      {tab === 'sites' && <Sites {...common} treeId={treeId} />}
+      {tab === 'enigmes' && <Enigmas key={about} {...common} about={about} />}
+      {entering && <ActDialog start={entering} onClose={() => setEntering(null)} />}
       {reading && <JournalDialog value={reading} onClose={() => setReading(null)} />}
     </div>
   )

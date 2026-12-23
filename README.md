@@ -33,12 +33,13 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 - Favoris : étoile sur la fiche ou dans la liste des personnes ; les favoris sont épinglés en tête de la liste (y compris quand on filtre).
   Mémorisés pour chaque arbre dans ce navigateur et, si l'arbre est synchronisé, dans le compte (les mêmes sur tous
   les appareils, et personnels même pour un arbre partagé) ; ils ne sont pas écrits dans le fichier GEDCOM.
-- Ascendance (3 à 6 générations, numéros Sosa, recentrage au clic, fratrie dans la colonne de la personne centrale,
+- Ascendance sur un **plan** que l'on déplace et zoome (glisser, molette, deux doigts, clavier, mini-carte), numéros Sosa, une couleur par
+  grand-parent, clic pour le résumé d'un ancêtre, double clic pour recentrer, ajout d'un parent manquant, fratrie et belle-famille (
   « ↑ Parent » / « ↓ Une génération en avant » qui redescend par le chemin emprunté, touches `↑` `↓` ;
   le Sosa 1 se choisit sur la fiche (« Définir comme Sosa 1 », enregistré dans l'en-tête sous `_ROOT`) ;
   à défaut, balise `_ROOT` ou `_SOSA 1` du fichier, sinon première personne du fichier : « ⤓ Sosa 1 » ou `Début` pour y revenir, et numéro Sosa
   de la personne centrale par rapport à elle) et descendance dépliable, avec numéros d'Aboville.
-- L'ascendance se présente aussi en **roue** (4 à 8 générations, pères à gauche, mères à droite, une couleur par grand-parent)
+- L'ascendance se présente aussi en **roue** (jusqu'à 10 générations sur le même plan, pères à gauche, mères à droite, une couleur par grand-parent)
   et en **liste** par numéro Sosa, faite pour être imprimée.
 - Index des patronymes, des lieux et des sources (fiche de source avec auteur, dépôt d'archives, cote et documents joints) ; tableau de bord.
 - **Statistiques** par thème (âges, familles, noms, lieux, calendrier, recherche), filtrées par lignée, sexe et siècle, avec comparaison
@@ -47,6 +48,12 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
   autres liens par le sang (implexe) ou, à défaut, chemin par alliance. Le lien avec le Sosa 1 est rappelé sous le nom sur chaque fiche.
 - **Vérifier l'arbre** : dates incohérentes, âges surprenants, doublons probables, liens à revoir (une alerte peut être déclarée exacte).
   Deux fiches en double se **fusionnent** en choisissant la bonne valeur champ par champ (aussi depuis la fiche).
+- **Saisir un acte** en une fois : naissance, mariage ou décès, parents cités (vivants ou décédés ce jour-là), témoins, parrain et marraine,
+  source et image de l'acte affichée à côté du formulaire. Si l'acte contredit l'arbre, on choisit ; l'autre version est gardée en note.
+- **Sites en ligne** : les actes à chercher rangés par site d'archives puis par commune, pour un arbre ou tous ceux du navigateur (CSV, impression).
+- **Énigmes** : une question, des hypothèses, les indices pour et contre, les témoins qui reviennent dans la famille proche.
+  Rangées dans l'arbre (`_ENIG`) comme le journal, et retirées de l'export sans les vivants.
+- Un lieu introuvable ou mal situé se **place à la main** sur la carte (`PLAC` > `MAP`).
 - **Recherche en archives** : prochains actes à trouver pour remonter chaque branche, actes manquants par commune, période ou patronyme,
   tableau des lacunes (export CSV) et journal des registres lus, enregistré dans le GEDCOM (`_RECH`).
 - **Périodes probables** : une naissance, un mariage ou un décès sans date est encadré d'après les dates de la famille, avec les indices utilisés.

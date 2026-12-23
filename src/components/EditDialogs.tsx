@@ -1,21 +1,23 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { unwrapDate } from '../gedcom/dates'
 import { toGedcomDate } from '../gedcom/dateInput'
 import {
   addChild, addEvent, addParent, addSibling, addSpouse, createPerson, deletePerson, removeChild, writeCitations,
   writeEvent, writeIdentity, writeNotes, writeSource, type CitationInput, type EventInput, type NewPersonInput,
 } from '../gedcom/edit'
-import { EVENT_LABELS, fullName, type Citation, type Database, type GEvent, type Person, type Sex, type Source } from '../gedcom/model'
+import { namesakes, writeWitnesses, type WitnessInput } from '../gedcom/act'
+import { EVENT_LABELS, fullName, lifespan, type Citation, type Database, type GEvent, type Person, type Sex, type Source } from '../gedcom/model'
 import type { GNode } from '../gedcom/parse'
 import { useEditor } from '../editor'
-import { go } from '../router'
+import { go, href } from '../router'
+import { WitnessEditor } from './ActDialog'
 import { useDb } from './common'
 import { askConfirm } from './dialogs'
 import { applyDrafts, defaultDocType, draftsFrom, EventMediaEditor, storeDrafts, type MediaDraft } from './MediaUI'
 import { CitationsEditor, DateField, Field, Modal, NEW_SOURCE, PersonPicker, PlaceField } from './forms'
 
 /** Crée les sources marquées « nouvelles » et renvoie les citations avec leurs vrais identifiants. */
-function resolveCitations(db: Database, list: CitationInput[]): CitationInput[] {
+export function resolveCitations(db: Database, list: CitationInput[]): CitationInput[] {
   return list.map((c) => (c.sourceId.startsWith(NEW_SOURCE) ? { ...c, sourceId: writeSource(db, { title: c.sourceId.slice(NEW_SOURCE.length) }) } : c))
 }
 
@@ -107,6 +109,7 @@ export function EventDialog({ owner, kind, event, defaultTag, onClose }: EventDi
   const [note, setNote] = useState(event?.notes.join('\n\n') ?? '')
   const [citations, setCitations] = useState<CitationInput[]>(toInputs(event?.citations ?? []))
   const [docs, setDocs] = useState<MediaDraft[]>(() => draftsFrom(event?.media ?? []))
+  const [witnesses, setWitnesses] = useState<WitnessInput[]>(() => (event?.witnesses ?? []).map((w) => ({ ...w, name: w.name ?? '' })))
   const [busy, setBusy] = useState(false)
   const options = tags.includes(tag) ? tags : [tag, ...tags]
   const label = (t: string) => (t === 'EVEN' ? 'Autre événement…' : EVENT_LABELS[t] ?? t)
@@ -135,6 +138,7 @@ export function EventDialog({ owner, kind, event, defaultTag, onClose }: EventDi
       }
       const node = event ? event.node : addEvent(db, owner, input)
       if (event) writeEvent(db, node, input)
+      writeWitnesses(db, node, witnesses)
       applyDrafts(db, node, stored)
     })
     onClose()
@@ -200,6 +204,10 @@ export function EventDialog({ owner, kind, event, defaultTag, onClose }: EventDi
       <Field label="Sources">
         <CitationsEditor value={citations} onChange={setCitations} />
       </Field>
+      <div className="field" role="group" aria-label="Témoins">
+        <span className="field-label">Témoins, parrain et marraine</span>
+        <WitnessEditor value={witnesses} onChange={setWitnesses} />
+      </div>
       <div className="field" role="group" aria-label="Documents">
         <span className="field-label">Documents {docs.filter((d) => !d.removed).length > 0 && `(${docs.filter((d) => !d.removed).length})`}</span>
         <EventMediaEditor value={docs} onChange={setDocs} defaultType={defaultDocType(tag)} />
@@ -293,6 +301,8 @@ export function AddPersonDialog({ person, relation, familyId, onClose }: AddPers
   const set = (patch: Partial<NewPersonInput>) => setForm((f) => ({ ...f, ...patch }))
 
   const exclude = person ? [person.id] : []
+  const year = Number(/\b(\d{4})\b/.exec(form.birthDate ?? '')?.[1]) || undefined
+  const same = useMemo(() => namesakes(db, form.given, form.surname, year).filter((p) => p !== person).slice(0, 4), [db, form.given, form.surname, year, person])
 
   const save = () => {
     if (mode === 'existing' && !picked) return setError('Choisissez une personne dans la liste.')
@@ -353,6 +363,32 @@ export function AddPersonDialog({ person, relation, familyId, onClose }: AddPers
               <input value={form.surname} onChange={(e) => set({ surname: e.target.value.toUpperCase() })} />
             </Field>
           </div>
+          {same.length > 0 && (
+            <div className="act-diff small" role="status">
+              Déjà dans l’arbre, sous le même nom :
+              {same.map((p) => (
+                <div key={p.id}>
+                  <b>{fullName(p)}</b> <span className="muted">{lifespan(p)}</span>{' '}
+                  {person ? (
+                    <button
+                      type="button"
+                      className="linklike"
+                      onClick={() => {
+                        setPicked(p)
+                        setMode('existing')
+                      }}
+                    >
+                      utiliser cette fiche
+                    </button>
+                  ) : (
+                    <a href={href('fiche', p.id)} target="_blank" rel="noreferrer">
+                      voir la fiche
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           <SexChoice value={form.sex} onChange={(sex) => set({ sex })} />
           <div className="grid2">
             <DateField label="Date de naissance" value={form.birthDate ?? ''} onChange={(v) => set({ birthDate: v })} />

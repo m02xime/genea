@@ -2,9 +2,9 @@
 // le modèle est ensuite reconstruit par buildDatabase).
 
 import { dateToV7 } from './dates'
-import { citationTextNodes, joinTexts, MEDI_FR, noteNodes, noteText, type Database, type Media, type Sex } from './model'
+import { citationTextNodes, joinTexts, MEDI_FR, noteNodes, noteText, splitPlace, type Database, type Media, type Sex } from './model'
 import { asPointer, child, children, isV7, makeNode, val, type GNode } from './parse'
-import { escapeAt, mimeOfExt } from './text'
+import { escapeAt, mimeOfExt, unescapeAt } from './text'
 
 // ——— Outils génériques ———
 
@@ -304,11 +304,18 @@ function sexOf(db: Database, id: string): Sex {
 }
 
 /** Ajoute un parent ; réutilise la famille d'origine de l'enfant si la place est libre. */
+/** Famille où la personne est enfant. Un lien vers une famille absente du fichier ne compte pas. */
+export function parentFamily(db: Database, childId: string): GNode | undefined {
+  for (const c of children(db.roots.find((r) => r.tag === 'INDI' && r.xref === childId), 'FAMC')) {
+    const fam = db.roots.find((r) => r.tag === 'FAM' && r.xref === c.pointer)
+    if (fam) return fam
+  }
+  return db.roots.find((r) => r.tag === 'FAM' && r.children.some((c) => c.tag === 'CHIL' && c.pointer === childId))
+}
+
 export function addParent(db: Database, childId: string, parentId: string, role?: 'HUSB' | 'WIFE') {
   const r = role ?? roleFor(sexOf(db, parentId))
-  const indi = indiNode(db, childId)
-  const famId = children(indi, 'FAMC')[0]?.pointer ?? [...db.families.values()].find((f) => f.children.includes(childId))?.id
-  let fam = famId ? famNode(db, famId) : undefined
+  let fam = parentFamily(db, childId)
   if (fam && child(fam, r)?.pointer) {
     throw new Error(r === 'HUSB' ? 'Cette personne a déjà un père. Détachez-le d’abord.' : 'Cette personne a déjà une mère. Détachez-la d’abord.')
   }
@@ -317,6 +324,23 @@ export function addParent(db: Database, childId: string, parentId: string, role?
     linkChild(db, fam, childId)
   }
   linkSpouse(db, fam, parentId, r)
+}
+
+/** Place un lieu à la main : coordonnées écrites sous chaque événement qui le cite (PLAC > MAP), ou retirées. */
+export function placeByHand(db: Database, key: string, at: [number, number] | undefined): number {
+  let count = 0
+  const letter = (v: number, plus: string, minus: string) => `${v < 0 ? minus : plus}${Math.abs(v).toFixed(5).replace(/\.?0+$/, '')}`
+  for (const r of db.roots) {
+    if (r.tag !== 'INDI' && r.tag !== 'FAM') continue
+    for (const e of r.children) {
+      const plac = child(e, 'PLAC')
+      if (!plac || splitPlace(unescapeAt(plac.value, db.v7)).full !== key) continue
+      plac.children = plac.children.filter((c) => c.tag !== 'MAP')
+      if (at) plac.children.push(makeNode(plac.level + 1, 'MAP', '', [makeNode(plac.level + 2, 'LATI', letter(at[0], 'N', 'S')), makeNode(plac.level + 2, 'LONG', letter(at[1], 'E', 'W'))]))
+      count++
+    }
+  }
+  return count
 }
 
 export function addSpouse(db: Database, personId: string, spouseId: string): string {

@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react'
+import { createContext, Fragment, useContext, type ReactNode } from 'react'
 import { fullName, lifespan, splitPlace, type Database, type GEvent, type Person } from '../gedcom/model'
 import { href } from '../router'
 
@@ -68,13 +68,34 @@ export function EventLine({ e, sentence }: { e: GEvent; sentence?: boolean }) {
   )
 }
 
+/** Texte dont les adresses web sont cliquables. */
+export function Linked({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(https?:\/\/[^\s<>"«»]+)/i).map((part, i) => {
+        if (i % 2 === 0) return part
+        // La ponctuation qui suit l'adresse, ou la parenthèse qui l'entoure, n'en fait pas partie
+        const url = part.replace(part.includes('(') ? /[.,;:!?]+$/ : /[.,;:!?)\]]+$/, '')
+        return (
+          <Fragment key={i}>
+            <a href={url} target="_blank" rel="noreferrer">
+              {url}
+            </a>
+            {part.slice(url.length)}
+          </Fragment>
+        )
+      })}
+    </>
+  )
+}
+
 export function Notes({ list }: { list: string[] }) {
   if (!list.length) return null
   return (
     <>
       {list.map((n, i) => (
         <p className="note" key={i}>
-          {n}
+          <Linked text={n} />
         </p>
       ))}
     </>

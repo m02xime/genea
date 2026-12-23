@@ -68,6 +68,16 @@ export interface GEvent {
   address?: string
   notes: string[]
   citations: Citation[]
+  /** témoins, parrain, marraine… cités par l'acte */
+  witnesses: Witness[]
+}
+
+/** Personne citée par un acte : ASSO sous l'événement, ou _WITN (nom seul, avant GEDCOM 7). */
+export interface Witness {
+  node?: GNode
+  personId?: string
+  name?: string
+  role: string
 }
 
 /** Rattachement d'une personne à une famille de parents (FAMC). */
@@ -491,6 +501,13 @@ export function buildDatabase(roots: GNode[]): Database {
       notes: resolveNotes(n),
       citations: citations(n, owner),
       media: media(n),
+      witnesses: n.children.flatMap((w): Witness[] => {
+        if (w.tag !== 'ASSO' && w.tag !== '_WITN') return []
+        const role = w.tag === '_WITN' && !val(w, 'RELA') ? 'témoin' : roleOf(w)
+        if (w.pointer) return [{ node: w, personId: w.pointer, role }]
+        const name = isVoid(w) ? val(w, 'PHRASE') : unescapeAt(w.value, v7).trim()
+        return name ? [{ node: w, name, role }] : []
+      }),
     }
   }
 
@@ -591,12 +608,12 @@ export function buildDatabase(roots: GNode[]): Database {
   }
 
   // Relations ASSO : sur la personne (« X est son parrain ») et, en retour, sur la personne citée (« parrain de Y »)
-  const associate = (p: Person, asso: GNode, context?: string) => {
-    const other = asso.pointer ? persons.get(asso.pointer) : undefined
-    let role = roleOf(asso)
+  const associate = (p: Person, asso: Witness, context?: string) => {
+    const other = asso.personId ? persons.get(asso.personId) : undefined
+    let { role } = asso
     if (!other) {
-      // GEDCOM 7 : personne absente de l'arbre (ASSO @VOID@), seulement nommée par PHRASE
-      const name = isVoid(asso) ? val(asso, 'PHRASE') : undefined
+      // Personne absente de l'arbre, seulement nommée
+      const { name } = asso
       if (name && !p.associations.some((a) => a.name === name && a.role === role && a.context === context)) p.associations.push({ name, role, context })
       return
     }
@@ -611,14 +628,15 @@ export function buildDatabase(roots: GNode[]): Database {
   }
   const eventContext = (e: GEvent) => [e.label, yearLabel(e.date)].filter(Boolean).join(' ')
   for (const p of persons.values()) {
-    children(p.node, 'ASSO').forEach((a) => associate(p, a))
+    // Sans enregistrement (ASSO @VOID@, GEDCOM 7), la personne est seulement nommée par PHRASE
+    children(p.node, 'ASSO').forEach((a) => associate(p, { personId: a.pointer, name: isVoid(a) ? val(a, 'PHRASE') : undefined, role: roleOf(a) }))
     // GEDCOM 7 (et certains logiciels) : ASSO dans un événement, avec son rôle (témoin du baptême…)
-    for (const e of p.events) children(e.node, 'ASSO').forEach((a) => associate(p, a, eventContext(e)))
+    for (const e of p.events) e.witnesses.forEach((a) => associate(p, a, eventContext(e)))
   }
   // Témoins d'un mariage (ASSO sous l'événement du couple) : rattachés aux deux conjoints
   for (const f of families.values()) {
     for (const e of f.events) {
-      for (const a of children(e.node, 'ASSO')) {
+      for (const a of e.witnesses) {
         for (const sid of [f.husb, f.wife]) {
           const sp = sid ? persons.get(sid) : undefined
           if (sp) associate(sp, a, eventContext(e))
