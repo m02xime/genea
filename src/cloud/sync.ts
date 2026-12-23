@@ -7,16 +7,20 @@
 //   d'elles-mêmes quand il n'y a rien en attente d'envoi ici.
 // - Les médias suivent : envoyés à l'ajout, téléchargés à la demande.
 
-import { isReadOnly, type Access, type Role } from './access'
+import { canWrite, isContributor, isReadOnly, type Access, type Role } from './access'
 import { sendCopy } from './copy'
+import { rebaseDraft, type Sent } from './draft'
 import { frenchError } from './errors'
+import { acceptProposal, downloadProposed, myProposal, proposalChanges, sendProposal, uploadProposed, withdrawProposal, type Proposal } from './proposals'
 import type { User } from '@supabase/supabase-js'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { mediaFiles, type Database } from '../gedcom/model'
-import { serializeAll, type GNode } from '../gedcom/parse'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { applyChanges, diffRoots, type Change } from '../gedcom/changes'
+import { scatterIds } from '../gedcom/edit'
+import { mediaFiles, parseGedcom, type Database } from '../gedcom/model'
+import { parseLines, serializeAll, type GNode } from '../gedcom/parse'
 import { isRemote, mediaBlob, setRemoteMedia } from '../media'
-import { addVersion, forgetPast, getPref, setPref } from '../storage'
-import { ConflictError, createTree, downloadMedia, getTree, getTreeState, listRemoteMedia, saveTree, uploadMedia, type TreeRecord } from './trees'
+import { addVersion, forgetPast, getBase, getPref, putBase, setPref } from '../storage'
+import { ConflictError, createTree, downloadMedia, getTree, getTreeState, listRemoteMedia, saveTree, uploadMedia, type TreeRecord, type TreeSummary } from './trees'
 
 export type SyncStatus = 'local' | 'pending' | 'saving' | 'saved' | 'offline' | 'conflict' | 'error'
 
@@ -30,6 +34,8 @@ export interface Binding extends Access {
   version: number
   /** empreinte du dernier texte envoyé : savoir au démarrage s'il reste des modifications non synchronisées */
   syncedHash: string
+  /** contributeur : dernière proposition envoyée */
+  sent?: Sent
 }
 
 const SAVE_DELAY = 1500
@@ -45,6 +51,7 @@ export const bindingOf = (t: Omit<TreeRecord, 'gedcom'>, text: string): Binding 
 const ROLE_NEWS: Record<Role, string> = {
   owner: '',
   editor: 'Vous pouvez maintenant modifier cet arbre.',
+  contributor: 'Vous pouvez maintenant proposer des modifications sur cet arbre.',
   reader: 'Cet arbre est maintenant en lecture seule pour vous.',
   restricted: 'Votre accès à cet arbre est maintenant restreint : les personnes vivantes sont masquées.',
 }
@@ -80,6 +87,12 @@ export function mediaFilesOf(roots: GNode[]): string[] {
   return mediaFiles(roots).filter((f) => !isRemote(f))
 }
 
+/** Modifications d'un contributeur que personne d'autre n'a encore (ni en ligne, ni dans la proposition envoyée). */
+export const hasUnsentDraft = (b: Binding | null, text: string) => {
+  const hash = hashText(text)
+  return isContributor(b) && hash !== b!.syncedHash && !(b!.sent?.status === 'pending' && hash === b!.sent.hash)
+}
+
 interface Options {
   db: Database | null
   user: User | null
@@ -108,6 +121,10 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
   const pending = useRef<Pending | null>(null)
   const checked = useRef<string | null>(null)
   const checkRef = useRef<(opening: boolean) => Promise<void>>()
+  /** contributeur : version en ligne dont part son brouillon */
+  const [base, setBase] = useState<GNode[] | null>(null)
+  /** propositions à relire, pour qui peut valider */
+  const [waiting, setWaiting] = useState(0)
 
   /** Met à jour le lien d'un arbre local ; l'état affiché ne change que s'il s'agit de l'arbre ouvert. */
   const setBindingFor = useCallback((localId: string, b: Binding | null) => {
@@ -163,14 +180,29 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
     setBindingState(b)
     setStatus(b ? 'saved' : 'local')
     lastText.current = null
+    setWaiting(0)
   }, [treeId, push])
+
+  const contributor = isContributor(binding)
+  useEffect(() => {
+    scatterIds(contributor)
+    let stopped = false
+    setBase(null)
+    if (contributor && treeId) getBase(treeId).then((t) => t && !stopped && setBase((now) => now ?? parseLines(t)))
+    return () => {
+      stopped = true
+    }
+  }, [treeId, contributor])
+
+  /** Ce que le contributeur a changé par rapport à l'arbre en ligne. */
+  const draft = useMemo<Change[]>(() => (contributor && db && base ? diffRoots(base, db.roots) : []), [contributor, db, base])
 
   // Chaque nouvel état de l'arbre (modification, annulation…) est programmé pour l'envoi
   useEffect(() => {
     const b = bindingRef.current
     if (!db || !b || !user || !treeId) return
-    // Rien ne part d'un arbre en lecture seule
-    if (isReadOnly(b)) return
+    // Rien ne part d'un arbre en lecture seule ; un contributeur propose, il n'enregistre pas
+    if (!canWrite(b)) return
     const text = serializeAll(db.roots)
     if (text === lastText.current || hashText(text) === b.syncedHash) {
       lastText.current = text
@@ -191,7 +223,7 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
   // Retour de la connexion : on renvoie ce qui est en attente
   useEffect(() => {
     const on = () => {
-      if (db && treeId && bindingRef.current && !isReadOnly(bindingRef.current) && (status === 'offline' || status === 'error'))
+      if (db && treeId && bindingRef.current && canWrite(bindingRef.current) && (status === 'offline' || status === 'error'))
         push({ localId: treeId, text: serializeAll(db.roots), count: db.persons.size })
     }
     window.addEventListener('online', on)
@@ -216,6 +248,65 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
   /** rechargement de la version en ligne (défini plus bas) */
   const reloadRef = useRef<() => Promise<void>>()
 
+  /** Contributeur : suit l'arbre en ligne et le sort de sa proposition, sans perdre son brouillon. */
+  const follow = useCallback(
+    async (localId: string, b: Binding, remote: TreeSummary, me: User) => {
+      const mine = await myProposal(b.treeId, me.id)
+      const known = b.sent
+      const news = mine?.id !== known?.id || mine?.revision !== known?.revision || mine?.status !== known?.status
+      const stored = isContributor(b) ? await getBase(localId) : undefined
+      if (!news && stored && b.role === remote.role && remote.version <= b.version) {
+        if (statusRef.current === 'offline') setStatus('saved')
+        if (b.canExport !== remote.can_export) setBindingFor(localId, { ...b, canExport: remote.can_export })
+        return
+      }
+      const t = await getTree(b.treeId)
+      // Une réponse à une proposition que cet appareil n'a pas envoyée ne concerne pas son brouillon
+      const pendingNow = news && mine?.status === 'pending'
+      const acceptedNow = news && mine?.status === 'accepted' && mine.id === known?.id
+      const changes = mine && (pendingNow || acceptedNow) ? await proposalChanges(mine.id) : []
+      const contributes = t.role === 'contributor'
+      if (localId !== treeRef.current) return
+      if (contributes) await putBase(localId, t.gedcom)
+      if (localId !== treeRef.current || !dbRef.current) return
+
+      // Lu au dernier moment : une saisie faite pendant les échanges ne se perd pas
+      const work = serializeAll(dbRef.current.roots)
+      const count = dbRef.current.persons.size
+      const synced = hashText(work) === b.syncedHash
+      const unsent = known?.status === 'pending' ? hashText(work) !== known.hash : !synced
+      // Ancien droit de modifier, avec un envoi en échec sur une version dépassée : rien à quoi comparer
+      const lost = !stored && !synced && t.version !== b.version
+      if (lost) await addVersion(localId, 'modifications non envoyées', work, count).catch(() => undefined)
+      const from = stored ?? (synced || lost ? work : t.gedcom)
+      const kept = acceptedNow ? changes.filter((c) => mine!.accepted.includes(c.key)) : []
+      const next = rebaseDraft(from, work, t.gedcom, kept, pendingNow ? changes : [])
+
+      lastText.current = next
+      const sent: Sent | undefined = mine && {
+        id: mine.id, revision: mine.revision, status: mine.status, message: mine.message, answer: mine.answer,
+        hash: mine.status === 'pending' ? (unsent ? known?.hash : hashText(next)) : undefined,
+        seen: mine.id !== known?.id || (mine.status === known.status && known.seen),
+      }
+      setBindingFor(localId, { ...bindingOf(t, t.gedcom), sent: contributes ? sent : undefined })
+      setBase(contributes ? parseLines(t.gedcom) : null)
+      if (next !== work) await replaceText(next)
+      setStatus('saved')
+      if (!contributes) {
+        // Devenu modificateur : son brouillon entre directement dans l'arbre
+        if (mine?.status === 'pending') await withdrawProposal(b.treeId).catch(() => undefined)
+        if (hashText(next) !== hashText(t.gedcom)) await push({ localId, text: next, count: parseGedcom(next).persons.size })
+      }
+
+      const answer = mine?.answer ? ` Réponse : « ${mine.answer} »` : ''
+      if (b.role !== t.role) toast(ROLE_NEWS[t.role] + (lost ? ' Vos dernières modifications, non envoyées, sont dans l’historique de cet appareil.' : ''))
+      else if (acceptedNow) toast((kept.length < changes.length ? 'Votre proposition a été acceptée en partie ; le reste est toujours dans votre brouillon.' : 'Votre proposition a été acceptée : elle est dans l’arbre.') + answer)
+      else if (news && mine?.status === 'refused' && mine.id === known?.id) toast(`Votre proposition n’a pas été retenue ; vos modifications restent dans votre brouillon.${answer}`)
+      else if (next !== work) toast('Arbre mis à jour avec les modifications faites ailleurs')
+    },
+    [push, replaceText, setBindingFor, toast],
+  )
+
   const checkRemote = useCallback(
     async (opening: boolean) => {
       const b = bindingRef.current
@@ -230,8 +321,13 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
         if (localId !== treeRef.current) return
         // Lien d'avant les droits : son propriétaire, ou un invité qui pouvait modifier
         const role: Role = b.role ?? (ownerOf(b, user) === user.id ? 'owner' : 'editor')
-        if (!remote && isReadOnly(b)) {
+        setWaiting(remote?.proposals ?? 0)
+        if (!remote && !canWrite(b)) {
           await onRevoked(localId)
+        } else if (remote && (isContributor(remote) || (role === 'contributor' && canWrite(remote)))) {
+          window.clearTimeout(timer.current)
+          pending.current = null
+          await follow(localId, { ...b, role }, remote, user)
         } else if (remote && remote.role !== role) {
           // Droit changé par le propriétaire : on repart de ce que la base donne maintenant à lire
           const text = serializeAll(current.roots)
@@ -268,7 +364,7 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
         checking.current = false
       }
     },
-    [user, toast, setBindingFor, onRevoked],
+    [user, toast, setBindingFor, onRevoked, follow],
   )
   checkRef.current = checkRemote
 
@@ -297,12 +393,12 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
     if (!b || !user) return setRemoteMedia(null)
     const owner = ownerOf(b, user)
     setRemoteMedia({
-      upload: (path, blob) => uploadMedia(owner, b.treeId, path, blob),
-      download: (path) => downloadMedia(owner, b.treeId, path),
+      upload: (path, blob) => (isContributor(b) ? uploadProposed(owner, b.treeId, user.id, path, blob) : uploadMedia(owner, b.treeId, path, blob)),
+      download: async (path) => (await downloadMedia(owner, b.treeId, path)) ?? (isContributor(b) ? downloadProposed(owner, b.treeId, user.id, path) : undefined),
       onError: (e) => toast(`Média non envoyé en ligne : ${frenchError(e)}`, { error: true }),
     })
     return () => setRemoteMedia(null)
-  }, [binding?.treeId, binding?.ownerId, user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [binding?.treeId, binding?.ownerId, binding?.role, user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ——— Actions ———
 
@@ -364,10 +460,93 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
     const localId = treeRef.current
     if (!b || !db || !localId) return
     const t = await getTreeState(b.treeId)
-    if (!t || isReadOnly(t)) return
+    if (!t || !canWrite(t)) return
     setBindingFor(localId, { ...b, version: t.version })
     await push({ localId, text: serializeAll(db.roots), count: db.persons.size })
   }, [db, push, setBindingFor])
+
+  // ——— Propositions ———
+
+  /** Contributeur : envoie son brouillon (ou remplace sa proposition en attente). */
+  const propose = useCallback(
+    async (message: string) => {
+      const b = bindingRef.current
+      const localId = treeRef.current
+      if (!b || !db || !user || !localId || !base) return
+      if (!draft.length) throw new Error('Il n’y a rien à proposer.')
+      // Les documents ajoutés partent d'abord : la proposition ne cite que des fichiers présents
+      const online = new Set(mediaFilesOf(base))
+      for (const f of mediaFilesOf(db.roots)) {
+        if (online.has(f)) continue
+        const blob = await mediaBlob(f)
+        if (blob) await uploadProposed(ownerOf(b, user), b.treeId, user.id, f, blob)
+      }
+      const { id, revision } = await sendProposal(b.treeId, draft, message)
+      setBindingFor(localId, { ...b, sent: { id, revision, status: 'pending', message, answer: '', hash: hashText(serializeAll(db.roots)) } })
+    },
+    [db, user, base, draft, setBindingFor],
+  )
+
+  /** Contributeur : retire sa proposition ; `discard` : abandonne aussi son brouillon. */
+  const withdraw = useCallback(
+    async (discard = false) => {
+      const b = bindingRef.current
+      const localId = treeRef.current
+      if (!b || !localId || !db) return
+      if (b.sent?.status === 'pending') await withdrawProposal(b.treeId)
+      setBindingFor(localId, { ...b, sent: undefined })
+      const online = discard ? await getBase(localId) : undefined
+      if (!online) return
+      await addVersion(localId, 'brouillon abandonné', serializeAll(db.roots), db.persons.size).catch(() => undefined)
+      lastText.current = online
+      await replaceText(online)
+    },
+    [db, replaceText, setBindingFor],
+  )
+
+  /** Propriétaire ou modificateur : fait entrer dans l'arbre les changements retenus, avec leurs documents. Renvoie les fichiers introuvables. */
+  const accept = useCallback(
+    async (p: Proposal, chosen: Change[], left: Set<string>, answer: string): Promise<string[]> => {
+      const b = bindingRef.current
+      const localId = treeRef.current
+      if (!b || !db || !user || !localId || !canWrite(b)) return []
+      const before = serializeAll(db.roots)
+      if (statusRef.current !== 'saved' || hashText(before) !== b.syncedHash) throw new Error('Vos dernières modifications ne sont pas encore enregistrées en ligne : réessayez dans un instant.')
+      const { roots } = applyChanges(parseLines(before), chosen)
+      const text = serializeAll(roots)
+      const known = new Set(mediaFilesOf(db.roots))
+      const missing: string[] = []
+      for (const f of mediaFilesOf(roots)) {
+        // Seulement un nouveau fichier, dans le dossier des médias
+        if (known.has(f)) continue
+        const blob = /^medias\/[^/\\]+$/.test(f) ? await downloadProposed(ownerOf(b, user), b.treeId, p.author, f) : undefined
+        if (blob) await uploadMedia(ownerOf(b, user), b.treeId, f, blob)
+        else missing.push(f)
+      }
+      const count = parseGedcom(text).persons.size
+      const keys = p.changes.map((c) => c.key).filter((k) => !left.has(k))
+      const version = await acceptProposal(p, b.version, text, count, keys, answer)
+      if (version === null) {
+        checkRef.current?.(true)
+        throw new Error('L’arbre ou la proposition a changé entre-temps : relisez-la avant de valider.')
+      }
+      await addVersion(localId, `proposition de ${p.author_email ?? 'contributeur'} acceptée`, before, db.persons.size).catch(() => undefined)
+      lastText.current = text
+      setBindingFor(localId, { ...b, version, syncedHash: hashText(text) })
+      await replaceText(text)
+      window.setTimeout(() => checkRef.current?.(false), 1000)
+      return missing
+    },
+    [db, user, replaceText, setBindingFor],
+  )
+
+  /** Contributeur : a lu la réponse à sa proposition. */
+  const markSeen = useCallback(() => {
+    const b = bindingRef.current
+    if (b?.sent && b.sent.status !== 'pending' && !b.sent.seen && treeRef.current) setBindingFor(treeRef.current, { ...b, sent: { ...b.sent, seen: true } })
+  }, [setBindingFor])
+
+  const recheck = useCallback(() => checkRef.current?.(false), [])
 
   /** L'arbre ouvert n'est plus lié au compte. */
   const unbind = useCallback(() => {
@@ -386,5 +565,5 @@ export function useCloudSync({ db, user, treeId, replaceText, onRevoked, toast }
     [setBindingFor],
   )
 
-  return { binding, status, bind, publish, overwrite, reloadRemote, unbind, rename }
+  return { binding, status, bind, publish, overwrite, reloadRemote, unbind, rename, draft, waiting, propose, withdraw, accept, markSeen, recheck }
 }

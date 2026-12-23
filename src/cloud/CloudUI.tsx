@@ -10,6 +10,7 @@ import { getPref, setPref } from '../storage'
 import { useAuth } from './auth'
 import { cloudEnabled } from './supabase'
 import type { SyncStatus } from './sync'
+import { proposalsReady } from './proposals'
 import { addMember, changeMember, listMembers, removeMember, type Member } from './trees'
 
 // ——— Connexion ———
@@ -153,15 +154,19 @@ const STATUS: Record<SyncStatus, { icon: string; text: string; title: string }> 
   conflict: { icon: '⚠', text: 'Conflit', title: 'Cet arbre a été modifié ailleurs (autre appareil ou personne avec qui il est partagé)' },
 }
 
+const DRAFT = { icon: '✎', text: 'Brouillon', title: 'Vos modifications sont sur cet appareil : proposez-les pour qu’elles entrent dans l’arbre partagé' }
+
 interface AccountProps {
   status: SyncStatus
   hasTree: boolean
+  /** contributeur : ses modifications ne sont pas dans l'arbre en ligne */
+  draft?: boolean
   onPublish: () => void
   onConflict: () => void
   onSignOut: () => void
 }
 
-export function AccountMenu({ status, hasTree, onPublish, onConflict, onSignOut }: AccountProps) {
+export function AccountMenu({ status, hasTree, draft, onPublish, onConflict, onSignOut }: AccountProps) {
   const { user, loading } = useAuth()
   const [login, setLogin] = useState(false)
 
@@ -177,7 +182,7 @@ export function AccountMenu({ status, hasTree, onPublish, onConflict, onSignOut 
     )
   }
 
-  const st = STATUS[status]
+  const st = draft && status === 'saved' ? DRAFT : STATUS[status]
   const action = status === 'local' && hasTree ? onPublish : status === 'conflict' ? onConflict : undefined
   return (
     <div className="account">
@@ -268,6 +273,8 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
   const [members, setMembers] = useState<Member[] | null>(null)
   /** base en ligne pas encore mise à jour : seul « peut modifier » existe */
   const [oldBase, setOldBase] = useState(false)
+  /** base sans les propositions : le rôle « Peut proposer » n'existe pas encore */
+  const [noProposals, setNoProposals] = useState(false)
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<GuestRole>('reader')
   const [canExport, setCanExport] = useState(true)
@@ -286,6 +293,7 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
       .catch((e) => setError(frenchError(e)))
   useEffect(() => {
     refresh()
+    if (isOwner) proposalsReady(treeId).then((ready) => setNoProposals(!ready), () => undefined)
   }, [treeId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = async (fn: () => Promise<void>) => {
@@ -318,7 +326,7 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
 
   const change = (m: Member, c: { role?: GuestRole; can_export?: boolean }) =>
     run(async () => {
-      if (c.role && c.role !== 'editor' && m.role !== c.role && (m.role === 'editor' || c.role === 'restricted')) {
+      if (c.role && c.role !== 'editor' && m.role !== c.role && (m.role === 'editor' || (m.role === 'contributor' && c.role !== 'contributor') || c.role === 'restricted')) {
         const text = `${GUEST_ROLES[c.role].help}\nCe que cette personne a déjà vu ou téléchargé ne peut pas être repris.`
         if (!(await askConfirm(`${m.email} : passer en « ${GUEST_ROLES[c.role].label} » ?`, { text, confirm: 'Changer le droit' }))) return
       }
@@ -357,6 +365,9 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
           Les droits « Lecture seule » et « Restreint » demandent la mise à jour de la base en ligne : exécutez le fichier supabase/schema.sql (voir DEPLOIEMENT.md). En attendant, toute personne
           invitée peut modifier l’arbre.
         </p>
+      )}
+      {isOwner && !oldBase && noProposals && (
+        <p className="muted small">Le droit « Peut proposer » demande de réexécuter le fichier supabase/schema.sql dans Supabase (voir DEPLOIEMENT.md).</p>
       )}
       {told && (
         <div className="share-told">
@@ -399,7 +410,7 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
                   onChange={(e) => change(m, { role: e.target.value as GuestRole })}
                 >
                   {Object.entries(GUEST_ROLES).map(([k, r]) => (
-                    <option key={k} value={k}>
+                    <option key={k} value={k} disabled={k === 'contributor' && noProposals}>
                       {r.label}
                     </option>
                   ))}
@@ -429,7 +440,7 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
             <legend>Cette personne pourra</legend>
             {(Object.keys(GUEST_ROLES) as GuestRole[]).map((k) => (
               <label key={k} className="share-role">
-                <input type="radio" name="share-role" checked={role === k} disabled={oldBase && k !== 'editor'} onChange={() => setRole(k)} />
+                <input type="radio" name="share-role" checked={role === k} disabled={(oldBase && k !== 'editor') || (noProposals && k === 'contributor')} onChange={() => setRole(k)} />
                 <span>
                   <b>{GUEST_ROLES[k].label}</b>
                   <span className="muted small">{GUEST_ROLES[k].help}</span>

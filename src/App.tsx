@@ -25,7 +25,7 @@ import { ThemeDialog } from './components/ThemeDialog'
 import { Occupations } from './components/Occupations'
 import { applyAppearance, loadAppearance, sameAppearance, saveAppearance, type Appearance } from './theme'
 import { pullAppearance, pushAppearance } from './cloud/appearance'
-import { GUEST_ROLES, isReadOnly } from './cloud/access'
+import { canWrite, GUEST_ROLES, isContributor } from './cloud/access'
 import { frenchError } from './cloud/errors'
 import { NewTreeDialog, TreeLibrary, type LibraryActions } from './components/TreeLibrary'
 import { DbContext, Empty } from './components/common'
@@ -48,7 +48,8 @@ import { useAuth } from './cloud/auth'
 import { AccountMenu, ConflictDialog, LoginDialog, PublishDialog, ShareDialog } from './cloud/CloudUI'
 import { cloudEnabled } from './cloud/supabase'
 import { FavoritesProvider } from './favorites'
-import { bindingOf, ownerOf, readBinding, useCloudSync, writeBinding } from './cloud/sync'
+import { ANSWER, ProposeDialog, proposeLabel, ReviewDialog } from './cloud/ProposalUI'
+import { bindingOf, hasUnsentDraft, ownerOf, readBinding, useCloudSync, writeBinding } from './cloud/sync'
 import { getTree as getCloudTree, renameTree as renameCloudTree } from './cloud/trees'
 
 // La carte (et sa bibliothèque) n'est téléchargée que si l'on s'en sert
@@ -101,6 +102,8 @@ export function App() {
   const [publishing, setPublishing] = useState(false)
   const [conflictOpen, setConflictOpen] = useState(false)
   const [sharing, setSharing] = useState(false)
+  const [proposing, setProposing] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const [newTreeOpen, setNewTreeOpen] = useState(false)
   /** petit écran : liste des personnes ouverte en tiroir */
@@ -293,7 +296,7 @@ export function App() {
 
   const renameLocal = async (localId: string, name: string) => {
     const b = readBinding(localId)
-    if (b && !isReadOnly(b)) {
+    if (b && canWrite(b)) {
       await renameCloudTree(b.treeId, name).catch(() => undefined)
       if (localId === treeRef.current?.id) sync.rename(name)
       else writeBinding(localId, { ...b, name })
@@ -335,8 +338,8 @@ export function App() {
       for (const t of library) {
         const b = readBinding(t.id)
         if (b?.treeId !== cloudId) continue
-        // Une copie en lecture seule n'a pas à rester après le départ
-        if (isReadOnly(b)) removeLocal(t.id)
+        // Seul qui pouvait modifier garde sa copie après le départ
+        if (!canWrite(b)) removeLocal(t.id)
         else if (t.id === treeRef.current?.id) sync.unbind()
         else writeBinding(t.id, null)
       }
@@ -349,13 +352,20 @@ export function App() {
     // Sur un ordinateur partagé, les arbres du compte ne doivent pas rester dans le navigateur ;
     // les arbres jamais sauvegardés en ligne restent, eux, sur l'appareil
     const bound = library.filter((t) => readBinding(t.id))
+    await flush()
+    const unsent: string[] = []
+    for (const t of bound) {
+      const b = readBinding(t.id)
+      if (isContributor(b) && hasUnsentDraft(b, (await getLocalTree(t.id))?.text ?? '')) unsent.push(`« ${t.name} »`)
+    }
     if (bound.length || saving) {
       const text = [
         saving && 'Un enregistrement en ligne est en cours : attendez qu’il se termine pour ne rien perdre.',
+        unsent.length > 0 && `Vos modifications sur ${unsent.join(', ')} n’ont pas été proposées : elles seront perdues.`,
         bound.length === 1 && `« ${bound[0].name} » sera retiré de cet appareil ; il reste en ligne.`,
         bound.length > 1 && `Les ${bound.length} arbres de votre compte seront retirés de cet appareil ; ils restent en ligne.`,
       ]
-      if (!(await askConfirm('Se déconnecter ?', { text: text.filter(Boolean).join('\n'), confirm: 'Se déconnecter', danger: saving }))) return
+      if (!(await askConfirm('Se déconnecter ?', { text: text.filter(Boolean).join('\n'), confirm: 'Se déconnecter', danger: saving || unsent.length > 0 }))) return
     }
     await signOut()
     if (bound.some((t) => t.id === treeRef.current?.id)) await closeTree(true)
@@ -450,7 +460,7 @@ export function App() {
       const f = e.dataTransfer?.files[0]
       if (e.defaultPrevented || !isTreeFile(f)) return
       e.preventDefault()
-      if (editor.readOnly) addTreeFile(f!)
+      if (editor.readOnly || isContributor(readBinding(treeRef.current?.id ?? null))) addTreeFile(f!)
       else setReimport({ file: f })
     }
     window.addEventListener('dragover', over)
@@ -621,7 +631,7 @@ export function App() {
     })
     if (ok) editor.exportFile('public')
   }
-  const allCommands: (Command & { edits?: boolean; exports?: boolean })[] = [
+  const allCommands: (Command & { edits?: boolean; direct?: boolean; exports?: boolean })[] = [
     { label: 'Nouvelle personne', words: 'ajouter créer', icon: 'plus', edits: true, run: () => setAdding(true) },
     { label: 'Saisir un acte', words: 'naissance mariage décès baptême témoins parrain image', icon: 'edit', edits: true, run: () => setEntering(true) },
     { label: 'Lien de parenté', words: 'cousin relation', icon: 'link', run: () => go('parente', kinshipArg(undefined, viewed)) },
@@ -638,20 +648,23 @@ export function App() {
     { label: 'Historique', words: 'versions restaurer annuler', icon: 'undo', edits: true, run: () => setHistoryOpen(true) },
     { label: 'Exporter sans les personnes vivantes', words: 'partager vie privée gedcom', icon: 'download', exports: true, run: exportPublic },
     { label: 'Exporter l’arbre', words: 'télécharger sauvegarder gedcom zip', icon: 'download', exports: true, run: startExport },
-    { label: 'Mettre à jour depuis un fichier', words: 'importer gedcom', icon: 'redo', edits: true, run: () => setReimport({}) },
+    { label: 'Mettre à jour depuis un fichier', words: 'importer gedcom', icon: 'redo', edits: true, direct: true, run: () => setReimport({}) },
     { label: 'Imprimer la page', words: 'pdf', icon: 'print', exports: true, run: print },
     { label: 'Mes arbres', words: 'bibliothèque changer', icon: 'list', run: () => go('arbres') },
     { label: 'Apparence', words: 'thème sombre clair couleurs fond', icon: 'palette', run: () => setThemeOpen(true) },
     { label: 'Raccourcis clavier', words: 'aide', icon: 'help', run: () => setHelp(true) },
   ]
-  const commands = allCommands.filter((c) => !(c.edits && editor.readOnly) && !(c.exports && !editor.canExport))
+  const contributor = isContributor(sync.binding)
+  const commands = allCommands.filter((c) => !(c.edits && editor.readOnly) && !(c.direct && contributor) && !(c.exports && !editor.canExport))
   const role = sync.binding?.role
+  const unsent = contributor && !!db && hasUnsentDraft(sync.binding, serializeAll(db.roots))
+  const toPropose = contributor ? proposeLabel(sync.draft, sync.binding?.sent, unsent) : undefined
 
   return (
     <DbContext.Provider value={db}>
       <EditorContext.Provider value={editor}>
       <FavoritesProvider treeId={tree?.id ?? null}>
-      <div className={`app${editor.readOnly ? ' read-only' : ''}${editor.canExport ? '' : ' no-export'}`}>
+      <div className={`app${editor.readOnly ? ' read-only' : ''}${contributor ? ' contributor' : ''}${editor.canExport ? '' : ' no-export'}`}>
         <header className="topbar">
           <button className="iconbtn list-btn" onClick={() => setListOpen(true)} title="Liste des personnes" aria-label="Liste des personnes">
             <Icon name="list" />
@@ -708,9 +721,19 @@ export function App() {
             <Icon name="search" size={16} /> <span className="searchbtn-label">Rechercher…</span> <kbd>Ctrl K</kbd>
           </button>
           <div className="edit-tools">
-            {(role === 'reader' || role === 'restricted') && (
+            {role && role !== 'owner' && role !== 'editor' && !toPropose && (
               <button className="tree-badge role-badge" onClick={openShare} title={`${GUEST_ROLES[role].help} Partagé par ${sync.binding?.ownerEmail ?? 'un autre compte'}.`}>
                 {GUEST_ROLES[role].label}
+              </button>
+            )}
+            {toPropose && (
+              <button className={`btn small ${unsent || toPropose === ANSWER ? 'primary' : ''}`} onClick={() => setProposing(true)}>
+                {toPropose}
+              </button>
+            )}
+            {sync.waiting > 0 && (
+              <button className="btn small primary" onClick={() => setReviewing(true)} title="Modifications proposées par des contributeurs">
+                À valider ({sync.waiting})
               </button>
             )}
             <button className="iconbtn edit-only" onClick={editor.undo} disabled={!editor.canUndo} title="Annuler (Ctrl+Z)" aria-label="Annuler">
@@ -728,6 +751,7 @@ export function App() {
           </div>
           <AccountMenu
             status={sync.status}
+            draft={contributor && sync.draft.length > 0}
             hasTree
             onPublish={() => setPublishing(true)}
             onConflict={() => setConflictOpen(true)}
@@ -742,7 +766,7 @@ export function App() {
           <Menu button={<Icon name="more" />} label="Menu : fichier, partage, impression">
             <div className="account-email">{tree?.name ?? meta.name}</div>
             <button className="edit-only" onClick={() => setAdding(true)}>Nouvelle personne…</button>
-            <button className="edit-only" onClick={() => setReimport({})}>Mettre à jour depuis un fichier…</button>
+            <button className="edit-only direct-only" onClick={() => setReimport({})}>Mettre à jour depuis un fichier…</button>
             <button className="export-only" onClick={startExport}>
               Exporter…{editor.dirty && <span className="muted small"> modifications non exportées</span>}
             </button>
@@ -804,11 +828,43 @@ export function App() {
             isOwner={ownerOf(sync.binding, user) === user.id}
             ownerEmail={sync.binding.ownerEmail}
             onLeft={() => {
-              if (editor.readOnly && tree) return void removeLocal(tree.id)
+              if (!canWrite(sync.binding) && tree) return void removeLocal(tree.id)
               sync.unbind()
               editor.toast('Vous avez quitté cet arbre partagé : il reste sur cet appareil.')
             }}
             onClose={() => setSharing(false)}
+          />
+        )}
+        {proposing && contributor && (
+          <ProposeDialog
+            draft={sync.draft}
+            sent={sync.binding?.sent}
+            unsent={unsent}
+            onSend={async (message) => {
+              await sync.propose(message)
+              editor.toast('Proposition envoyée : vous verrez ici la réponse.')
+            }}
+            onWithdraw={async (discard) => {
+              await sync.withdraw(discard)
+              editor.toast(discard ? 'Modifications abandonnées' : 'Proposition retirée : vos modifications restent dans votre brouillon.')
+            }}
+            onClose={() => {
+              setProposing(false)
+              sync.markSeen()
+            }}
+          />
+        )}
+        {reviewing && sync.binding && user && canWrite(sync.binding) && (
+          <ReviewDialog
+            treeId={sync.binding.treeId}
+            ownerId={ownerOf(sync.binding, user)}
+            onAccept={sync.accept}
+            onDone={(text, missing) => {
+              sync.recheck()
+              editor.toast(text)
+              if (missing?.length) editor.toast(`Document${missing.length > 1 ? 's' : ''} introuvable${missing.length > 1 ? 's' : ''} : ${missing.join(', ')}`, { error: true })
+            }}
+            onClose={() => setReviewing(false)}
           />
         )}
         {conflictOpen && (

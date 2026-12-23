@@ -156,12 +156,13 @@ create policy "Remplacer ses médias" on storage.objects
   for update using (bucket_id = 'media' and ((storage.foldername(name))[1] = auth.uid()::text or public.can_access_media(name)));
 
 -- ——— Droits de chaque personne invitée ———
--- editor : lit et modifie · reader : lit seulement · restricted : lit une copie où les personnes vivantes sont masquées
+-- editor : lit et modifie · contributor : lit et propose des modifications à valider · reader : lit seulement
+-- restricted : lit une copie où les personnes vivantes sont masquées
 -- Ce bloc peut être exécuté sur une base existante : les personnes déjà invitées gardent le droit de modifier.
 
 alter table public.tree_members add column if not exists role text not null default 'editor';
 alter table public.tree_members drop constraint if exists tree_members_role;
-alter table public.tree_members add constraint tree_members_role check (role in ('editor', 'reader', 'restricted'));
+alter table public.tree_members add constraint tree_members_role check (role in ('editor', 'contributor', 'reader', 'restricted'));
 -- Boutons de téléchargement proposés ou non par l'application
 alter table public.tree_members add column if not exists can_export boolean not null default true;
 -- Dernière ouverture de l'arbre par cette personne
@@ -192,7 +193,7 @@ $$;
 -- Accès à l'arbre complet : un droit restreint n'en fait pas partie
 create or replace function public.can_access_tree(t uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select coalesce(public.tree_role(t) in ('owner', 'editor', 'reader'), false)
+  select coalesce(public.tree_role(t) in ('owner', 'editor', 'contributor', 'reader'), false)
 $$;
 
 create or replace function public.can_edit_tree(t uuid) returns boolean
@@ -232,29 +233,131 @@ declare
   t uuid := public.tree_of_media(path);
   r text := public.tree_role(t);
 begin
+  -- Documents proposés, pas encore acceptés : pour leur auteur et ceux qui valident
+  if split_part(path, '/', 3) = 'propositions' then
+    return coalesce(r in ('owner', 'editor') or (r = 'contributor' and split_part(path, '/', 4) = auth.uid()::text), false);
+  end if;
   if r = 'restricted' then
     return exists (
       select 1 from public.tree_copies c
       where c.tree_id = t and array_to_string((string_to_array(path, '/'))[3:], '/') = any (c.files)
     );
   end if;
-  return coalesce(r in ('owner', 'editor', 'reader'), false);
+  return coalesce(r in ('owner', 'editor', 'contributor', 'reader'), false);
 end
+$$;
+
+-- Un contributeur n'écrit que dans son dossier : <propriétaire>/<arbre>/propositions/<son compte>/…
+create or replace function public.can_write_media(path text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(
+    case public.tree_role(public.tree_of_media(path))
+      when 'owner' then true
+      when 'editor' then true
+      when 'contributor' then split_part(path, '/', 3) = 'propositions' and split_part(path, '/', 4) = auth.uid()::text
+    end, false)
 $$;
 
 drop policy if exists "Ajouter ses médias" on storage.objects;
 create policy "Ajouter ses médias" on storage.objects
-  for insert with check (bucket_id = 'media' and ((storage.foldername(name))[1] = auth.uid()::text or public.can_edit_tree(public.tree_of_media(name))));
+  for insert with check (bucket_id = 'media' and ((storage.foldername(name))[1] = auth.uid()::text or public.can_write_media(name)));
 
 drop policy if exists "Remplacer ses médias" on storage.objects;
 create policy "Remplacer ses médias" on storage.objects
-  for update using (bucket_id = 'media' and ((storage.foldername(name))[1] = auth.uid()::text or public.can_edit_tree(public.tree_of_media(name))));
+  for update using (bucket_id = 'media' and ((storage.foldername(name))[1] = auth.uid()::text or public.can_write_media(name)));
+
+-- Modifications proposées par les contributeurs. Au plus une proposition en attente par personne et par arbre : la suivante la remplace.
+-- Lecture par son auteur et ceux qui valident ; écriture seulement par les fonctions plus bas.
+create table if not exists public.tree_proposals (
+  id uuid primary key default gen_random_uuid(),
+  tree_id uuid not null references public.trees (id) on delete cascade,
+  author uuid not null references auth.users (id) on delete cascade,
+  author_email text,
+  status text not null default 'pending' check (status in ('pending', 'accepted', 'refused')),
+  -- change à chaque nouvel envoi : on ne valide que ce qu'on a relu
+  revision integer not null default 1,
+  -- [{ key, before, after }] : texte de chaque fiche, avant et après
+  changes jsonb not null,
+  message text not null default '',
+  answer text not null default '',
+  -- fiches retenues
+  accepted text[] not null default '{}',
+  created_at timestamptz not null default now(),
+  decided_at timestamptz
+);
+create unique index if not exists tree_proposals_pending on public.tree_proposals (tree_id, author) where status = 'pending';
+create index if not exists tree_proposals_tree on public.tree_proposals (tree_id, created_at);
+alter table public.tree_proposals enable row level security;
+revoke insert, update, delete, truncate on public.tree_proposals from anon, authenticated;
+drop policy if exists "Lire les propositions" on public.tree_proposals;
+create policy "Lire les propositions" on public.tree_proposals
+  for select using (public.can_edit_tree(tree_id) or (author = auth.uid() and public.tree_role(tree_id) = 'contributor'));
+
+create or replace function public.send_proposal(t uuid, body jsonb, note text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  p public.tree_proposals;
+begin
+  if public.tree_role(t) is distinct from 'contributor' then
+    raise exception 'permission denied' using errcode = '42501';
+  end if;
+  if jsonb_typeof(body) <> 'array' or octet_length(body::text) > 5000000 then
+    raise exception 'payload too large';
+  end if;
+  insert into public.tree_proposals (tree_id, author, author_email, changes, message)
+  values (t, auth.uid(), public.my_email(), body, left(coalesce(note, ''), 2000))
+  on conflict (tree_id, author) where status = 'pending' do update
+    set changes = excluded.changes, message = excluded.message, revision = tree_proposals.revision + 1, created_at = now()
+  returning * into p;
+  return jsonb_build_object('id', p.id, 'revision', p.revision);
+end
+$$;
+
+create or replace function public.withdraw_proposal(t uuid) returns void
+language sql security definer set search_path = public as $$
+  delete from public.tree_proposals where tree_id = t and author = auth.uid() and status = 'pending'
+$$;
+
+-- Enregistre l'arbre avec les changements retenus et clôt la proposition, d'un seul coup.
+-- Rien (null) si l'arbre ou la proposition a changé depuis la relecture.
+create or replace function public.accept_proposal(p uuid, r integer, v integer, body text, persons integer, keys text[], note text) returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  t uuid := (select tree_id from public.tree_proposals where id = p);
+begin
+  if t is null or not public.can_edit_tree(t) then
+    raise exception 'permission denied' using errcode = '42501';
+  end if;
+  perform 1 from public.trees where id = t and version = v for update;
+  if not found then return null; end if;
+  update public.tree_proposals
+    set status = 'accepted', accepted = coalesce(keys, '{}'), answer = left(coalesce(note, ''), 2000), decided_at = now()
+    where id = p and status = 'pending' and revision = r;
+  if not found then return null; end if;
+  update public.trees set gedcom = body, person_count = persons, version = v + 1, updated_at = now() where id = t;
+  return v + 1;
+end
+$$;
+
+create or replace function public.refuse_proposal(p uuid, r integer, note text) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if not coalesce(public.can_edit_tree((select tree_id from public.tree_proposals where id = p)), false) then
+    raise exception 'permission denied' using errcode = '42501';
+  end if;
+  update public.tree_proposals set status = 'refused', answer = left(coalesce(note, ''), 2000), decided_at = now()
+    where id = p and status = 'pending' and revision = r;
+  return found;
+end
+$$;
 
 -- Arbres ouverts à l'utilisateur (ou un seul), avec son droit sur chacun
-create or replace function public.tree_list(t uuid default null)
+-- (supprimée d'abord : une fonction ne peut pas changer de colonnes)
+drop function if exists public.tree_list(uuid);
+create function public.tree_list(t uuid default null)
 returns table (
   id uuid, owner uuid, owner_email text, name text, person_count integer, version integer, updated_at timestamptz,
-  role text, can_export boolean, copy_stale boolean
+  role text, can_export boolean, copy_stale boolean, proposals integer
 )
 language sql stable security definer set search_path = public as $$
   select a.id, a.owner, a.owner_email, a.name,
@@ -265,7 +368,9 @@ language sql stable security definer set search_path = public as $$
     a.role in ('owner', 'editor') or a.can_export,
     -- copie à refaire par qui voit l'arbre complet et peut l'écrire
     a.role in ('owner', 'editor') and c.version is distinct from a.version
-      and exists (select 1 from public.tree_members r where r.tree_id = a.id and r.role = 'restricted')
+      and exists (select 1 from public.tree_members r where r.tree_id = a.id and r.role = 'restricted'),
+    -- propositions à relire
+    case when a.role in ('owner', 'editor') then (select count(*)::integer from public.tree_proposals q where q.tree_id = a.id and q.status = 'pending') else 0 end
   from (
     select x.id, x.owner, x.owner_email, x.name, x.person_count, x.version, x.updated_at, 'owner'::text as role, true as can_export
     from public.trees x where x.owner = auth.uid()
@@ -319,7 +424,11 @@ end
 $$;
 
 revoke all on public.tree_copies from anon, authenticated;
-revoke execute on function public.tree_list(uuid), public.open_tree(uuid), public.put_tree_copy(uuid, integer, text, integer, text[]) from public, anon;
-grant execute on function public.tree_list(uuid), public.open_tree(uuid), public.put_tree_copy(uuid, integer, text, integer, text[]) to authenticated;
+revoke execute on function public.tree_list(uuid), public.open_tree(uuid), public.put_tree_copy(uuid, integer, text, integer, text[]),
+  public.send_proposal(uuid, jsonb, text), public.withdraw_proposal(uuid), public.accept_proposal(uuid, integer, integer, text, integer, text[], text),
+  public.refuse_proposal(uuid, integer, text) from public, anon;
+grant execute on function public.tree_list(uuid), public.open_tree(uuid), public.put_tree_copy(uuid, integer, text, integer, text[]),
+  public.send_proposal(uuid, jsonb, text), public.withdraw_proposal(uuid), public.accept_proposal(uuid, integer, integer, text, integer, text[], text),
+  public.refuse_proposal(uuid, integer, text) to authenticated;
 -- L'application voit les nouvelles colonnes et fonctions tout de suite
 notify pgrst, 'reload schema';

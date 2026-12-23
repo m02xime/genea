@@ -1,7 +1,7 @@
 // Dossiers d'énigme : une question difficile, des hypothèses, et les indices pour ou contre chacune.
 // Rangés dans l'arbre comme le journal (enregistrements « _ENIG », ignorés par les autres logiciels).
 
-import { insertRoot, removeRoot, setSub } from './edit'
+import { freshXref, insertRoot, removeRoot, setSub } from './edit'
 import { fullName, normalize, parentsOf, roleLabel, siblingsOf, unionsOf, type Database, type Person } from './model'
 import { child, children, isV7, makeNode, val, type GNode } from './parse'
 import { escapeAt, textOf } from './text'
@@ -74,8 +74,7 @@ export function writeEnigma(db: Database, e: Enigma): string {
   const esc = (s: string) => escapeAt(s.trim())
   let node = e.id ? db.roots.find((r) => r.tag === ENIGMA_TAG && r.xref === e.id) : undefined
   if (!node) {
-    const max = Math.max(0, ...db.roots.map((x) => Number(/^@ENIG(\d+)@$/.exec(x.xref ?? '')?.[1] ?? 0)))
-    node = makeNode(0, ENIGMA_TAG, '', [], `@ENIG${max + 1}@`)
+    node = makeNode(0, ENIGMA_TAG, '', [], freshXref(db, 'ENIG'))
     insertRoot(db, node)
   }
   setSub(node, '_QUEST', esc(e.question))
