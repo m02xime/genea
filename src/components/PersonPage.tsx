@@ -4,12 +4,15 @@ import { ageAt, fullName, halfSiblingVia, inLawsOf, otherParentsOf, parentsOf, r
 import { serialize, type GNode } from '../gedcom/parse'
 import { yearLabel } from '../gedcom/dates'
 import { careerOf, sameAsAncestor } from '../gedcom/occupations'
-import { setSosaRoot, sosaRoot, sosaRootIsDeclared } from '../gedcom/sosa'
+import { bloodLinks } from '../gedcom/kinship'
+import { setSosaRoot, sosaNumbers, sosaRoot, sosaRootIsDeclared } from '../gedcom/sosa'
 import { useEditor } from '../editor'
 import { FavoriteStar } from '../favorites'
 import { href } from '../router'
 import { Empty, EventLine, Notes, PersonChip, PersonLink, useDb } from './common'
 import { Citations } from './Citations'
+import { Icon } from './Icon'
+import { kinshipArg } from './Kinship'
 import { MediaDialog, MediaThumb, MediaViewer, Portrait } from './MediaUI'
 import { AddPersonDialog, CitationsDialog, confirmDeletePerson, EventDialog, IdentityDialog, NotesDialog, type Relation } from './EditDialogs'
 
@@ -36,8 +39,8 @@ function RelChip({ p, onUnlink, title, hint }: { p: Person; onUnlink: () => void
   return (
     <div className="relchip">
       <PersonChip p={p} hint={hint} />
-      <button type="button" className="unlink" title={title} onClick={onUnlink}>
-        ✕
+      <button type="button" className="unlink" title={title} aria-label={`${title} : ${fullName(p)}`} onClick={onUnlink}>
+        <Icon name="close" size={11} />
       </button>
     </div>
   )
@@ -54,7 +57,7 @@ function AddButton({ children, onClick }: { children: ReactNode; onClick: () => 
 function EditIcon({ onClick, title }: { onClick: () => void; title: string }) {
   return (
     <button type="button" className="editbtn" onClick={onClick} title={title} aria-label={title}>
-      ✎
+      <Icon name="edit" size={15} />
     </button>
   )
 }
@@ -125,6 +128,14 @@ export function PersonPage({ id }: { id: string }) {
     }
   }, [db, p])
 
+  // Lien avec le Sosa 1 de l'arbre, affiché sous le nom
+  const root = sosaRoot(db)
+  const { kin, sosa } = useMemo(() => {
+    if (!p || !root || p === root) return {}
+    const link = bloodLinks(db, root, p)[0]
+    return { kin: link, sosa: link && !link.down ? sosaNumbers(db, root).get(p.id) : undefined }
+  }, [db, p, root])
+
   if (!p || !data) return <Empty>Personne introuvable ({id}).</Empty>
   const { parents, parentKind, otherParents, siblings, unions, inLaws, associations, timeline, gallery } = data
   const openMedia = (m: Media) => {
@@ -136,6 +147,8 @@ export function PersonPage({ id }: { id: string }) {
   const career = careerOf(p)
   const close = () => setDialog(null)
   const parentFam = parents.family
+  // Après une suppression, on reste dans la famille
+  const relative = unions.find((u) => u.spouse)?.spouse ?? parents.father ?? parents.mother ?? siblings[0] ?? unions[0]?.children[0]
 
   const unlinkParent = (parent: Person) =>
     parentFam && editor.apply(`${fullName(parent)} détaché(e) comme parent`, (d) => unlinkSpouse(d, parentFam.id, parent.id))
@@ -151,12 +164,18 @@ export function PersonPage({ id }: { id: string }) {
             <EditIcon onClick={() => setDialog({ type: 'identity' })} title="Modifier l’identité (E)" />
             <FavoriteStar personId={p.id} name={fullName(p)} className="big" />
           </h1>
+          {kin && root && (
+            <a className="kin-badge" href={href('parente', kinshipArg(root.id, p.id))} title="Voir le chemin entre les deux personnes">
+              {kin.name.charAt(0).toUpperCase() + kin.name.slice(1)} de {fullName(root)}
+              {sosa !== undefined && ` · Sosa ${sosa.toLocaleString('fr-FR')}`}
+            </a>
+          )}
           {p.nickname && <div className="muted">dit « {p.nickname} »</div>}
           <div className="person-vitals">
             {p.birth ? (
               <div>
                 <span className="vital-sym">{p.birth.tag === 'BIRT' ? '✶' : '≈'}</span> {p.birth.tag === 'BIRT' ? 'Né' : 'Baptisé'}
-                {p.sex === 'F' ? 'e' : ''} <EventLine e={p.birth} />
+                {p.sex === 'F' ? 'e' : ''} <EventLine e={p.birth} sentence />
                 <EditIcon onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', event: p.birth })} title="Modifier" />
               </div>
             ) : (
@@ -167,7 +186,7 @@ export function PersonPage({ id }: { id: string }) {
             {p.death ? (
               <div>
                 <span className="vital-sym">✝</span> {p.death.tag === 'DEAT' ? 'Décédé' : 'Inhumé'}
-                {p.sex === 'F' ? 'e' : ''} <EventLine e={p.death} />
+                {p.sex === 'F' ? 'e' : ''} <EventLine e={p.death} sentence />
                 {deathAge !== undefined && <span className="muted"> — à {deathAge} ans</span>}
                 <EditIcon onClick={() => setDialog({ type: 'event', owner: p.node, kind: 'INDI', event: p.death })} title="Modifier" />
               </div>
@@ -192,10 +211,13 @@ export function PersonPage({ id }: { id: string }) {
         </div>
         <nav className="person-actions">
           <a className="btn" href={href('arbre', p.id)} title="Raccourci : A">
-            🌳 Ascendance
+            <Icon name="up" size={16} /> Ascendance
           </a>
           <a className="btn" href={href('descendance', p.id)} title="Raccourci : D">
-            ⤵ Descendance
+            <Icon name="down" size={16} /> Descendance
+          </a>
+          <a className="btn" href={href('parente', kinshipArg(root?.id === p.id ? undefined : root?.id, p.id))} title="Lien de parenté avec une autre personne">
+            <Icon name="link" size={16} /> Parenté
           </a>
           {sosaRoot(db)?.id === p.id ? (
             <span
@@ -218,8 +240,8 @@ export function PersonPage({ id }: { id: string }) {
               ☆ Définir comme Sosa 1
             </button>
           )}
-          <button type="button" className="btn" onClick={() => confirmDeletePerson(editor, p)} title="Supprimer cette personne">
-            🗑
+          <button type="button" className="btn" onClick={() => confirmDeletePerson(editor, p, relative?.id)} title="Supprimer cette personne" aria-label="Supprimer cette personne">
+            <Icon name="trash" size={16} />
           </button>
         </nav>
       </header>
@@ -244,7 +266,7 @@ export function PersonPage({ id }: { id: string }) {
             <div className="small muted">
               {parentFam.marriage ? (
                 <>
-                  Mariés <EventLine e={parentFam.marriage} />{' '}
+                  Mariés <EventLine e={parentFam.marriage} sentence />{' '}
                 </>
               ) : null}
               <button
@@ -480,7 +502,7 @@ export function PersonPage({ id }: { id: string }) {
           <div className="card-head">
             <h2>Notes</h2>
             <button type="button" className="btn small" onClick={() => setDialog({ type: 'notes' })}>
-              {p.notes.length ? '✎ Modifier' : '+ Note'}
+              {p.notes.length ? 'Modifier' : '+ Note'}
             </button>
           </div>
           {p.altNames.length > 0 && <p className="muted">Autres noms : {p.altNames.join(', ')}</p>}
@@ -491,7 +513,7 @@ export function PersonPage({ id }: { id: string }) {
           <div className="card-head">
             <h2>Sources</h2>
             <button type="button" className="btn small" onClick={() => setDialog({ type: 'citations' })}>
-              {p.citations.length ? '✎ Modifier' : '+ Source'}
+              {p.citations.length ? 'Modifier' : '+ Source'}
             </button>
           </div>
           {p.citations.length ? <Citations list={p.citations} onMedia={openMedia} /> : <p className="muted small">Aucune source attachée à la personne.</p>}

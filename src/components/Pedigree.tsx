@@ -4,6 +4,8 @@ import { go, href } from '../router'
 import { sosaNumbers, sosaRoot } from '../gedcom/sosa'
 import { getPref, setPref } from '../storage'
 import { Empty, PersonChip, SexDot, useDb } from './common'
+import { AddPersonDialog } from './EditDialogs'
+import { openOnKey } from './forms'
 
 // Chemin de descente : en remontant vers un ancêtre, on retient l'enfant d'où l'on vient,
 // pour pouvoir redescendre exactement par le même chemin (« une génération en avant »).
@@ -34,6 +36,9 @@ function SiblingBox({ p, half, onOpen }: { p: Person; half: boolean; onOpen: (id
     <div
       className={`ped-box ped-sibling ped-${p.sex}`}
       onClick={() => onOpen(p.id)}
+      role="button"
+      tabIndex={0}
+      onKeyDown={openOnKey}
       title={`${fullName(p)} ${lifespan(p)}\n${p.sex === 'F' ? 'Sœur' : p.sex === 'M' ? 'Frère' : 'Frère ou sœur'}${half ? ' (demi)' : ''} — recentrer sur cette personne`}
     >
       <div className="ped-name">
@@ -206,6 +211,33 @@ function useCanvas(resetKey: string) {
     return () => el.removeEventListener('wheel', onWheel)
   })
 
+  // Écran tactile : pincer à deux doigts pour zoomer (un doigt fait défiler, géré par le navigateur)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let before = 0
+    const spread = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY)
+    const start = (e: TouchEvent) => {
+      before = e.touches.length === 2 ? spread(e) : 0
+    }
+    const move = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || !before) return
+      e.preventDefault()
+      const now = spread(e), b = el.getBoundingClientRect()
+      setZoom(zoomNow.current * (now / before), {
+        x: (e.touches[0].clientX + e.touches[1].clientX) / 2 - b.left,
+        y: (e.touches[0].clientY + e.touches[1].clientY) / 2 - b.top,
+      })
+      before = now
+    }
+    el.addEventListener('touchstart', start, { passive: true })
+    el.addEventListener('touchmove', move, { passive: false })
+    return () => {
+      el.removeEventListener('touchstart', start)
+      el.removeEventListener('touchmove', move)
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   const handlers = {
     onPointerDown: (e: RPointerEvent<HTMLDivElement>) => {
       if (e.pointerType !== 'mouse' || e.button !== 0 || (e.target as Element).closest('input, select, textarea')) return
@@ -250,6 +282,7 @@ export function Pedigree({ id }: { id: string }) {
   const [gens, setGens] = useState(() => Number(getPref('gens')) || 4)
   const [viewKey, setViewKey] = useState('sang')
   const [showChildren, setShowChildren] = useState(false)
+  const [adding, setAdding] = useState<{ child: Person; relation: 'father' | 'mother' } | null>(null)
   const root = db.persons.get(id)
   const canvas = useCanvas(`${id}|${viewKey}`)
 
@@ -373,6 +406,9 @@ export function Pedigree({ id }: { id: string }) {
       <div
         className={`ped-box ped-${p.sex} ${n === 1 ? 'ped-root' : ''} ${tag ? 'ped-step' : ''} ${gens > 4 && g >= 4 ? 'compact' : ''}`}
         onClick={() => (n === 1 ? go('fiche', p.id) : climb(n))}
+        role="button"
+        tabIndex={0}
+        onKeyDown={openOnKey}
         title={`${fullName(p)} ${lifespan(p)}\n${n === 1 ? 'Clic : ouvrir sa fiche' : 'Clic : centrer l’arbre sur cette personne'}`}
       >
         <div className="ped-name">
@@ -408,6 +444,23 @@ export function Pedigree({ id }: { id: string }) {
         ))
       : []
 
+  /** Parent manquant : la case vide permet de l'ajouter sans quitter l'arbre. */
+  const unknown = (of: Person, n: number) => {
+    const mother = n % 2 === 1
+    // Dans une famille recomposée, le parent absent n'est pas un parent de naissance : simple mention
+    if (n < 4 && view?.family) return <div className="ped-box ped-unknown">{mother ? 'Mère inconnue' : 'Père inconnu'}</div>
+    return (
+      <button
+        type="button"
+        className="ped-box ped-unknown ped-add"
+        onClick={() => setAdding({ child: of, relation: mother ? 'mother' : 'father' })}
+        title={`Ajouter ${mother ? 'la mère' : 'le père'} de ${fullName(of)}`}
+      >
+        + {mother ? 'Mère' : 'Père'}
+      </button>
+    )
+  }
+
   return (
     <div className="pedigree-page">
       <div className="toolbar">
@@ -417,7 +470,7 @@ export function Pedigree({ id }: { id: string }) {
         {sosa1 && (atSosa1 || rootSosa !== undefined) && (
           <span
             className="muted small"
-            title={atSosa1 ? 'Première personne du fichier : racine de l’arbre' : `Numéro Sosa de ${fullName(root)} dans l’ascendance de ${fullName(sosa1)}`}
+            title={atSosa1 ? 'La numérotation Sosa part de cette personne' : `Numéro Sosa de ${fullName(root)} dans l’ascendance de ${fullName(sosa1)}`}
           >
             Sosa <span className="sosa">{atSosa1 ? '1' : rootSosa!.toLocaleString('fr-FR')}</span>
             {atSosa1 ? ' · racine de l’arbre' : ` de ${short(sosa1)}`}
@@ -445,7 +498,7 @@ export function Pedigree({ id }: { id: string }) {
             disabled={!sosa1 || atSosa1}
             title={
               sosa1 && !atSosa1
-                ? `Revenir au Sosa 1 : ${fullName(sosa1)}, première personne du fichier (Début)`
+                ? `Revenir au Sosa 1 : ${fullName(sosa1)}, racine de l’arbre (Début)`
                 : 'Vous êtes au Sosa 1 de l’arbre'
             }
           >
@@ -494,7 +547,7 @@ export function Pedigree({ id }: { id: string }) {
           ))}
         </div>
       )}
-      <p className="muted small">
+      <p className="muted small ped-help">
         Glisser pour se déplacer · molette pour zoomer ou dézoomer · clic sur une personne : l’arbre se centre sur elle · <b>Fiche</b> : ouvrir sa fiche · <kbd>↑</kbd> <kbd>↓</kbd> monter ou
         descendre d’une génération · <kbd>Début</kbd> revenir au Sosa 1
       </p>
@@ -523,7 +576,7 @@ export function Pedigree({ id }: { id: string }) {
           const i = n - 2 ** g
           const span = 2 ** (gens - 1 - g)
           const p = sosa[n]
-          const hasParents = g < gens - 1 && (sosa[2 * n] || sosa[2 * n + 1])
+          const hasParents = g < gens - 1 && p // parents connus, ou cases pour les ajouter
           return (
             <div
               key={n}
@@ -551,13 +604,14 @@ export function Pedigree({ id }: { id: string }) {
                   {otherUnions(p, n)}
                 </div>
               ) : (
-                g > 0 && sosa[n >> 1] && <div className="ped-box ped-unknown">{n % 2 ? 'Mère' : 'Père'} inconnu{n % 2 ? 'e' : ''}</div>
+                g > 0 && sosa[n >> 1] && unknown(sosa[n >> 1]!, n)
               )}
             </div>
           )
         })}
       </div>
       </div>
+      {adding && <AddPersonDialog person={adding.child} relation={adding.relation} onClose={() => setAdding(null)} />}
     </div>
   )
 }

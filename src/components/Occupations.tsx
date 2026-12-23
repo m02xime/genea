@@ -84,7 +84,7 @@ export function Occupations({ name }: { name?: string }) {
     <div className="index-page">
       <div className="toolbar">
         <h1>Métiers ({all.length.toLocaleString('fr-FR')})</h1>
-        <input type="search" placeholder="Filtrer les métiers…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <input type="search" placeholder="Filtrer les métiers…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus={window.matchMedia('(hover: hover)').matches} />
         <div className="seg">
           <button className={sort === 'count' ? 'on' : ''} onClick={() => setSort('count')}>
             Fréquence

@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Checks } from './components/Checks'
 import { Dashboard } from './components/Dashboard'
 import { ReimportDialog } from './components/ReimportDialog'
 import { AddPersonDialog } from './components/EditDialogs'
 import { Descendants } from './components/Descendants'
+import { askConfirm, DialogHost } from './components/dialogs'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { Modal } from './components/forms'
+import { Icon } from './components/Icon'
 import { Places, Sources, Surnames } from './components/Indexes'
-import { MapView } from './components/MapView'
-import { Palette } from './components/Palette'
+import { Kinship, kinshipArg } from './components/Kinship'
+import { Menu } from './components/Menu'
+import { Palette, type Command } from './components/Palette'
 import { Pedigree } from './components/Pedigree'
 import { PersonPage } from './components/PersonPage'
 import { Sidebar } from './components/Sidebar'
@@ -15,17 +21,18 @@ import { Occupations } from './components/Occupations'
 import { applyAppearance, loadAppearance, sameAppearance, saveAppearance, type Appearance } from './theme'
 import { pullAppearance, pushAppearance } from './cloud/appearance'
 import { frenchError } from './cloud/errors'
-import { AddTreeButtons, TreeLibrary, type LibraryActions } from './components/TreeLibrary'
+import { NewTreeDialog, TreeLibrary, type LibraryActions } from './components/TreeLibrary'
 import { DbContext, Empty } from './components/common'
 import { decodeGedcom } from './gedcom/decode'
 import { toGedcomDate } from './gedcom/dateInput'
 import { createPerson, freshHeader, type NewPersonInput } from './gedcom/edit'
 import { buildDatabase, parentsOf, parseGedcom, type Database } from './gedcom/model'
 import { makeNode, serializeAll } from './gedcom/parse'
+import { sosaRoot } from './gedcom/sosa'
 import { EditorContext, useEditorState } from './editor'
 import { isZip, NO_PERSON, readArchive, TREE_FILE } from './archive'
 import { setMediaTree } from './media'
-import { go, href, useRoute } from './router'
+import { go, href, useRoute, useScrollMemory } from './router'
 import {
   deleteLocalTree, getLocalTree, getPref, listLocalTrees, migrateLegacy, newTreeId, putLocalTree, putMedia, renameLocalTree, setPref,
   type StoredTree, type TreeInfo,
@@ -37,6 +44,9 @@ import { FavoritesProvider } from './favorites'
 import { hashText, ownerOf, readBinding, useCloudSync, writeBinding } from './cloud/sync'
 import { getTree as getCloudTree, renameTree as renameCloudTree } from './cloud/trees'
 
+// La carte (et sa bibliothèque) n'est téléchargée que si l'on s'en sert
+const MapView = lazy(() => import('./components/MapView').then((m) => ({ default: m.MapView })))
+
 const PERSON_VIEWS = ['fiche', 'arbre', 'descendance']
 
 const TABS: [string, string][] = [
@@ -44,12 +54,23 @@ const TABS: [string, string][] = [
   ['fiche', 'Fiche'],
   ['arbre', 'Ascendance'],
   ['descendance', 'Descendance'],
+  ['parente', 'Parenté'],
   ['noms', 'Patronymes'],
   ['lieux', 'Lieux'],
   ['metiers', 'Métiers'],
   ['carte', 'Carte'],
   ['sources', 'Sources'],
+  ['verifier', 'Vérifier'],
 ]
+
+const MAX_RECENT = 10
+function readRecent(treeId: string): string[] {
+  try {
+    return JSON.parse(getPref(`recent:${treeId}`) ?? '[]')
+  } catch {
+    return []
+  }
+}
 
 export function App() {
   const [db, setDb] = useState<Database | null>(null)
@@ -70,8 +91,14 @@ export function App() {
   const [conflictOpen, setConflictOpen] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
-  const [fileMenu, setFileMenu] = useState(false)
-  const [treeMenu, setTreeMenu] = useState(false)
+  const [newTreeOpen, setNewTreeOpen] = useState(false)
+  /** petit écran : liste des personnes ouverte en tiroir */
+  const [listOpen, setListOpen] = useState(false)
+  /** dernières personnes consultées dans cet arbre, la plus récente d'abord */
+  const [recent, setRecent] = useState<string[]>([])
+  const treeInput = useRef<HTMLInputElement>(null)
+  const mainRef = useRef<HTMLElement>(null)
+  const tabsRef = useRef<HTMLElement>(null)
   /** mise à jour de l'arbre ouvert depuis un fichier (null : fenêtre fermée) */
   const [reimport, setReimport] = useState<{ file?: File } | null>(null)
   const { user, loading: authLoading, signOut, linkError } = useAuth()
@@ -80,7 +107,7 @@ export function App() {
     if (linkError) setLoginOpen(true)
   }, [linkError])
   const route = useRoute()
-  const { editor, toasts, dismiss, reset } = useEditorState(db, setDb, meta.name, tree?.id ?? null)
+  const { editor, toasts, dismiss, reset, flush, hasUnsaved } = useEditorState(db, setDb, meta.name, tree?.id ?? null)
   const treeRef = useRef(tree)
   treeRef.current = tree
 
@@ -105,6 +132,11 @@ export function App() {
   /** Ouvre un arbre de la bibliothèque (historique vidé ; ses médias, sa dernière personne consultée). */
   const activate = useCallback(
     async (rec: StoredTree, landing?: [string, string?]) => {
+      if (treeRef.current && treeRef.current.id !== rec.id) {
+        // La dernière modification de l'arbre qu'on quitte est d'abord écrite ; en cas d'échec (message affiché), on y reste
+        await flush()
+        if (hasUnsaved()) return
+      }
       setMediaTree(rec.id)
       const parsed = load(rec.name, rec.text, rec.encoding)
       const { text: _text, ...info } = rec
@@ -113,11 +145,11 @@ export function App() {
       reset(getPref(`dirty:${rec.id}`) === '1')
       const last = getPref(`last:${rec.id}`)
       setLastPerson(last && parsed.persons.has(last) ? last : undefined)
-      setTreeMenu(false)
+      setRecent(readRecent(rec.id))
       refreshLibrary()
       if (landing) go(...landing)
     },
-    [load, reset, refreshLibrary],
+    [load, reset, refreshLibrary, flush], // eslint-disable-line react-hooks/exhaustive-deps
   )
 
   // Version en ligne plus récente (ou conflit résolu en sa faveur) : remplace le contenu de l'arbre ouvert
@@ -134,6 +166,21 @@ export function App() {
     [activate],
   )
   const sync = useCloudSync({ db, user, treeId: tree?.id ?? null, replaceText, toast: editor.toast })
+
+  // Le même arbre modifié dans un autre onglet : on reprend sa version, sinon le prochain enregistrement l'écraserait.
+  // (Un arbre synchronisé a déjà sa propre détection de conflit.)
+  useEffect(() => {
+    const on = async (e: StorageEvent) => {
+      const t = treeRef.current
+      if (!t || e.key !== `genea.saved:${t.id}` || !e.newValue || readBinding(t.id) || hasUnsaved()) return
+      const rec = await getLocalTree(t.id)
+      if (!rec || treeRef.current?.id !== t.id || hasUnsaved()) return
+      await activate(rec)
+      editor.toast('Arbre mis à jour depuis un autre onglet')
+    }
+    window.addEventListener('storage', on)
+    return () => window.removeEventListener('storage', on)
+  }, [activate]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Au démarrage : reprise de l'ancienne version (un seul arbre), puis réouverture du dernier arbre
   useEffect(() => {
@@ -237,7 +284,12 @@ export function App() {
   }
 
   /** Ferme l'arbre ouvert (il reste dans la bibliothèque) et revient à la liste des arbres. */
-  const closeTree = () => {
+  const closeTree = async (discard = false) => {
+    if (discard) reset()
+    else {
+      await flush()
+      if (hasUnsaved()) return
+    }
     setDb(null)
     setTree(null)
     setPref('tree', null)
@@ -247,7 +299,7 @@ export function App() {
   }
 
   const removeLocal = async (localId: string) => {
-    if (localId === treeRef.current?.id) closeTree()
+    if (localId === treeRef.current?.id) await closeTree(true)
     await deleteLocalTree(localId)
     refreshLibrary()
   }
@@ -270,13 +322,20 @@ export function App() {
   }
 
   const handleSignOut = async () => {
-    if ((sync.status === 'pending' || sync.status === 'saving') && !window.confirm('Un enregistrement est en cours. Se déconnecter quand même ?')) return
+    const saving = sync.status === 'pending' || sync.status === 'saving'
     // Sur un ordinateur partagé, les arbres du compte ne doivent pas rester dans le navigateur ;
     // les arbres jamais sauvegardés en ligne restent, eux, sur l'appareil
     const bound = library.filter((t) => readBinding(t.id))
-    if (bound.length && !window.confirm(`Les ${bound.length} arbre(s) de votre compte seront retirés de cet appareil (ils restent en ligne). Continuer ?`)) return
+    if (bound.length || saving) {
+      const text = [
+        saving && 'Un enregistrement en ligne est en cours : attendez qu’il se termine pour ne rien perdre.',
+        bound.length === 1 && `« ${bound[0].name} » sera retiré de cet appareil ; il reste en ligne.`,
+        bound.length > 1 && `Les ${bound.length} arbres de votre compte seront retirés de cet appareil ; ils restent en ligne.`,
+      ]
+      if (!(await askConfirm('Se déconnecter ?', { text: text.filter(Boolean).join('\n'), confirm: 'Se déconnecter', danger: saving }))) return
+    }
     await signOut()
-    if (bound.some((t) => t.id === treeRef.current?.id)) closeTree()
+    if (bound.some((t) => t.id === treeRef.current?.id)) await closeTree(true)
     for (const t of bound) await deleteLocalTree(t.id)
     refreshLibrary()
   }
@@ -326,18 +385,33 @@ export function App() {
   }
 
   // Mémorise la dernière personne consultée
-  const currentId = PERSON_VIEWS.includes(route.view) ? route.arg ?? lastPerson : undefined
+  const known = lastPerson && db?.persons.has(lastPerson) ? lastPerson : undefined
+  const currentId = PERSON_VIEWS.includes(route.view) ? route.arg ?? known ?? (db ? sosaRoot(db)?.id : undefined) : undefined
   useEffect(() => {
     if (db && tree && route.arg && PERSON_VIEWS.includes(route.view) && db.persons.has(route.arg)) {
       setPref(`last:${tree.id}`, route.arg)
       setLastPerson(route.arg)
+      const id = route.arg
+      setRecent((list) => {
+        if (list[0] === id) return list
+        const next = [id, ...list.filter((x) => x !== id)].slice(0, MAX_RECENT)
+        setPref(`recent:${tree.id}`, JSON.stringify(next))
+        return next
+      })
     }
   }, [db, route, tree])
 
+  useScrollMemory(mainRef, route, !!db)
+  // Petit écran : l'onglet actif reste visible dans la barre qui défile
+  useEffect(() => {
+    tabsRef.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }, [route.view, !!db]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const p = currentId && db?.persons.get(currentId)
-    document.title = p ? `${p.given} ${p.surname} — Généa` : 'Généa — explorateur GEDCOM'
-  }, [db, currentId])
+    const page = db && route.view !== 'accueil' && TABS.find(([v]) => v === route.view)?.[1]
+    document.title = p ? `${p.given} ${p.surname} — Généa` : page ? `${page} — Généa` : 'Généa — explorateur GEDCOM'
+  }, [db, currentId, route.view])
 
   // Déposer un .ged / .zip / .gdz sur l'application ouverte propose de mettre l'arbre à jour
   // (les zones qui gèrent elles-mêmes le dépôt, comme les médias, marquent l'événement comme traité)
@@ -367,23 +441,25 @@ export function App() {
       if (!db) return
       const target = e.target as HTMLElement
       const inField = target instanceof Element && !!target.closest('input, textarea, select')
+      const busy = !!document.querySelector('.modal, .viewer')
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        setPalette(true)
+        // Pas de recherche par-dessus une saisie : ouvrir une autre page la ferait perdre
+        if (!busy) setPalette(true)
         return
       }
-      if ((e.ctrlKey || e.metaKey) && !inField && !document.querySelector('.modal')) {
+      if ((e.ctrlKey || e.metaKey) && !inField && !busy) {
         const k = e.key.toLowerCase()
         if (k === 'z' && !e.shiftKey) { e.preventDefault(); editor.undo(); return }
         if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); editor.redo(); return }
         if (k === 's') { e.preventDefault(); startExport(); return }
       }
-      if (inField || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.modal')) return
+      if (inField || e.ctrlKey || e.metaKey || e.altKey || busy) return
       const p = currentId ? db.persons.get(currentId) : undefined
       const parents = p ? parentsOf(db, p) : undefined
       const actions: Record<string, () => void> = {
         '/': () => setPalette(true),
-        '?': () => setHelp((h) => !h),
+        '?': () => setHelp(true),
         f: () => p && go('fiche', p.id),
         a: () => p && go('arbre', p.id),
         d: () => p && go('descendance', p.id),
@@ -391,8 +467,11 @@ export function App() {
         m: () => parents?.mother && go(route.view === 'accueil' ? 'fiche' : route.view, parents.mother.id),
         h: () => go('accueil'),
         n: () => setAdding(true),
-        l: () => document.getElementById('sidebar-filter')?.focus(),
-        Escape: () => setHelp(false),
+        l: () => {
+          setListOpen(true)
+          setTimeout(() => document.getElementById('sidebar-filter')?.focus(), 50)
+        },
+        Escape: () => setListOpen(false),
       }
       const fn = actions[e.key]
       if (fn) {
@@ -444,6 +523,7 @@ export function App() {
           />
         )}
         {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} />}
+        <DialogHost />
       </div>
     )
   }
@@ -452,7 +532,17 @@ export function App() {
     currentId && db.persons.has(currentId) ? (
       render(currentId)
     ) : (
-      <Empty>Choisissez une personne dans la liste à gauche, ou appuyez sur <kbd>/</kbd> pour rechercher.</Empty>
+      <Empty>
+        Cette personne n’est pas (ou plus) dans l’arbre.
+        <div className="empty-actions">
+          <button className="btn primary" onClick={() => setPalette(true)}>
+            <Icon name="search" size={16} /> Rechercher une personne
+          </button>
+          <a className="btn" href={href('accueil')}>
+            Accueil
+          </a>
+        </div>
+      </Empty>
     )
 
   let page: JSX.Element
@@ -465,6 +555,8 @@ export function App() {
     case 'metiers': page = <Occupations name={route.arg} />; break
     case 'carte': page = <MapView key={route.arg ?? ''} focus={route.arg} />; break
     case 'sources': page = <Sources id={route.arg} />; break
+    case 'parente': page = <Kinship arg={route.arg} currentId={known} />; break
+    case 'verifier': page = <Checks key={tree?.id} treeId={tree?.id} tab={route.arg === 'pistes' ? 'leads' : 'issues'} />; break
     case 'arbres':
       page = (
         <div className="index-page">
@@ -477,7 +569,7 @@ export function App() {
             )}
             {cloudEnabled && !user && (
               <button className="btn" onClick={() => setLoginOpen(true)}>
-                👤 Se connecter pour retrouver les arbres du compte
+                Se connecter pour retrouver les arbres du compte
               </button>
             )}
           </div>
@@ -485,8 +577,25 @@ export function App() {
         </div>
       )
       break
-    default: page = <Dashboard fileName={meta.name} encoding={meta.encoding} homeId={lastPerson} onReimport={() => setReimport({})} />
+    default: page = <Dashboard fileName={meta.name} encoding={meta.encoding} homeId={known} treeId={tree?.id} onReimport={() => setReimport({})} />
   }
+
+  const openShare = () => (sync.binding ? setSharing(true) : setPublishing(true))
+  // laisse le menu ou la palette se refermer avant l'aperçu
+  const print = () => setTimeout(() => window.print(), 80)
+  const viewed = currentId ?? known
+  const commands: Command[] = [
+    { label: 'Nouvelle personne', words: 'ajouter créer', icon: 'plus', run: () => setAdding(true) },
+    { label: 'Lien de parenté', words: 'cousin relation', icon: 'link', run: () => go('parente', kinshipArg(undefined, viewed)) },
+    { label: 'Vérifier l’arbre', words: 'verifier incohérences erreurs doublons', icon: 'check', run: () => go('verifier') },
+    { label: 'Pistes de recherche', words: 'manquants compléter ascendants', icon: 'check', run: () => go('verifier', 'pistes') },
+    { label: 'Exporter l’arbre', words: 'télécharger sauvegarder gedcom zip', icon: 'download', run: startExport },
+    { label: 'Mettre à jour depuis un fichier', words: 'importer gedcom', icon: 'redo', run: () => setReimport({}) },
+    { label: 'Imprimer la page', words: 'pdf', icon: 'print', run: print },
+    { label: 'Mes arbres', words: 'bibliothèque changer', icon: 'list', run: () => go('arbres') },
+    { label: 'Apparence', words: 'thème sombre clair couleurs fond', icon: 'palette', run: () => setThemeOpen(true) },
+    { label: 'Raccourcis clavier', words: 'aide', icon: 'help', run: () => setHelp(true) },
+  ]
 
   return (
     <DbContext.Provider value={db}>
@@ -494,57 +603,72 @@ export function App() {
       <FavoritesProvider treeId={tree?.id ?? null}>
       <div className="app">
         <header className="topbar">
+          <button className="iconbtn list-btn" onClick={() => setListOpen(true)} title="Liste des personnes" aria-label="Liste des personnes">
+            <Icon name="list" />
+          </button>
           <a className="brand" href={href('accueil')}>
             🌳 <span>Généa</span>
           </a>
-          <div className="treeswitch">
-            <button className="treeswitch-btn" onClick={() => setTreeMenu(!treeMenu)} title="Changer d’arbre">
-              <span className="treeswitch-name">{tree?.name ?? meta.name}</span> ▾
-            </button>
-            {treeMenu && (
-              <div className="account-menu treeswitch-menu" onMouseLeave={() => setTreeMenu(false)}>
-                <div className="account-email">Arbres sur cet appareil</div>
-                {library.map((t) => (
-                  <button key={t.id} className={t.id === tree?.id ? 'on' : ''} onClick={() => openLocalTree(t.id)}>
-                    {t.id === tree?.id ? '✓' : '🌳'} {t.name} <span className="muted small">· {t.persons.toLocaleString('fr-FR')}</span>
-                    {readBinding(t.id) && <span className="muted small"> ☁</span>}
-                  </button>
-                ))}
-                <a href={href('arbres')} onClick={() => setTreeMenu(false)}>
-                  🗂 Tous mes arbres{user ? ' (dont ceux du compte)' : ''}…
-                </a>
-                <div className="treeswitch-add">
-                  <AddTreeButtons actions={libraryActions} compact />
-                </div>
-              </div>
-            )}
-          </div>
-          <nav className="tabs">
+          <Menu
+            className="treeswitch"
+            buttonClass="treeswitch-btn"
+            menuClass="treeswitch-menu"
+            label="Changer d’arbre"
+            button={
+              <>
+                <span className="treeswitch-name">{tree?.name ?? meta.name}</span> ▾
+              </>
+            }
+          >
+            <div className="account-email">Arbres sur cet appareil</div>
+            {library.map((t) => (
+              <button key={t.id} className={t.id === tree?.id ? 'on' : ''} onClick={() => openLocalTree(t.id)}>
+                {t.name} <span className="muted small">· {t.persons.toLocaleString('fr-FR')}</span>
+                {readBinding(t.id) && <span className="muted small"> ☁</span>}
+              </button>
+            ))}
+            <div className="menu-sep" />
+            <button onClick={() => treeInput.current?.click()}>Ajouter un arbre (.ged, .zip, .gdz)…</button>
+            <button onClick={() => setNewTreeOpen(true)}>Nouvel arbre vide…</button>
+            <a href={href('arbres')}>Tous mes arbres{user ? ' (dont ceux du compte)' : ''}</a>
+          </Menu>
+          <input
+            ref={treeInput}
+            type="file"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (f) addTreeFile(f)
+            }}
+          />
+          <nav className="tabs" ref={tabsRef} aria-label="Pages">
             {TABS.map(([v, label]) => (
               <a
                 key={v}
                 className={route.view === v ? 'on' : ''}
+                aria-current={route.view === v ? 'page' : undefined}
                 href={PERSON_VIEWS.includes(v) && currentId ? href(v, currentId) : href(v)}
               >
                 {label}
               </a>
             ))}
           </nav>
-          <button className="searchbtn" onClick={() => setPalette(true)}>
-            🔍 <span className="searchbtn-label">Rechercher…</span> <kbd>Ctrl K</kbd>
+          <button className="searchbtn" onClick={() => setPalette(true)} title="Rechercher (Ctrl+K ou /)" aria-label="Rechercher">
+            <Icon name="search" size={16} /> <span className="searchbtn-label">Rechercher…</span> <kbd>Ctrl K</kbd>
           </button>
           <div className="edit-tools">
-            <button className="iconbtn" onClick={editor.undo} disabled={!editor.canUndo} title="Annuler (Ctrl+Z)">
-              ↶
+            <button className="iconbtn" onClick={editor.undo} disabled={!editor.canUndo} title="Annuler (Ctrl+Z)" aria-label="Annuler">
+              <Icon name="undo" />
             </button>
-            <button className="iconbtn" onClick={editor.redo} disabled={!editor.canRedo} title="Rétablir (Ctrl+Y)">
-              ↷
+            <button className="iconbtn" onClick={editor.redo} disabled={!editor.canRedo} title="Rétablir (Ctrl+Y)" aria-label="Rétablir">
+              <Icon name="redo" />
             </button>
-            <button className="btn small" onClick={() => setAdding(true)} title="Nouvelle personne (N)">
-              + Personne
+            <button className="btn small add-btn" onClick={() => setAdding(true)} title="Nouvelle personne (N)">
+              <Icon name="plus" size={15} /> Personne
             </button>
-            <button className={`btn small ${editor.dirty ? 'primary' : ''}`} onClick={startExport} title="Télécharger le fichier modifié (Ctrl+S)">
-              💾 Exporter{editor.dirty && <span className="dirty-dot" />}
+            <button className={`btn small export-btn ${editor.dirty ? 'primary' : ''}`} onClick={startExport} title={editor.dirty ? 'Modifications pas encore exportées : télécharger le fichier (Ctrl+S)' : 'Télécharger le fichier (Ctrl+S)'}>
+              <Icon name="download" size={15} /> Exporter{editor.dirty && <span className="dirty-dot" />}
             </button>
           </div>
           <AccountMenu
@@ -554,38 +678,38 @@ export function App() {
             onConflict={() => setConflictOpen(true)}
             onSignOut={handleSignOut}
           />
-          <button className="iconbtn" onClick={() => setThemeOpen(true)} title="Apparence : thème, couleurs, fond d’écran">
-            🎨
+          <button className="iconbtn wide-only" onClick={() => setThemeOpen(true)} title="Apparence : thème, couleurs, fond d’écran" aria-label="Apparence">
+            <Icon name="palette" />
           </button>
-          <button className="iconbtn" onClick={() => setHelp(true)} title="Raccourcis clavier (?)">
-            ⌨
+          <button className="iconbtn wide-only" onClick={() => setHelp(true)} title="Raccourcis clavier (?)" aria-label="Raccourcis clavier">
+            <Icon name="help" />
           </button>
-          <div className="filemenu">
-            <button className="iconbtn" onClick={() => setFileMenu(!fileMenu)} title="Fichier : mettre à jour, exporter, fermer l’arbre">
-              📂
+          <Menu button={<Icon name="more" />} label="Menu : fichier, partage, impression">
+            <div className="account-email">{tree?.name ?? meta.name}</div>
+            <button onClick={() => setAdding(true)}>Nouvelle personne…</button>
+            <button onClick={() => setReimport({})}>Mettre à jour depuis un fichier…</button>
+            <button onClick={startExport}>
+              Exporter…{editor.dirty && <span className="muted small"> modifications non exportées</span>}
             </button>
-            {fileMenu && (
-              <div className="account-menu" onMouseLeave={() => setFileMenu(false)}>
-                <div className="account-email">{tree?.name ?? meta.name}</div>
-                <button onClick={() => (setFileMenu(false), setReimport({}))}>⟳ Mettre à jour depuis un fichier…</button>
-                {user && (
-                  // Un arbre doit d'abord être enregistré en ligne pour être partagé
-                  <button onClick={() => (setFileMenu(false), sync.binding ? setSharing(true) : setPublishing(true))}>👥 Partager…</button>
-                )}
-                <button onClick={() => (setFileMenu(false), startExport())}>💾 Exporter</button>
-                <a href={href('arbres')} onClick={() => setFileMenu(false)}>
-                  🗂 Mes arbres
-                </a>
-                <button onClick={() => (setFileMenu(false), closeTree())}>📂 Fermer l’arbre</button>
-              </div>
-            )}
-          </div>
+            {/* Un arbre doit d'abord être enregistré en ligne pour être partagé */}
+            {user && <button onClick={openShare}>Partager…</button>}
+            <button onClick={print}>Imprimer la page</button>
+            <div className="menu-sep" />
+            <button onClick={() => setThemeOpen(true)}>Apparence…</button>
+            <button onClick={() => setHelp(true)}>Raccourcis clavier</button>
+            <a href={href('arbres')}>Mes arbres</a>
+            <button onClick={() => closeTree()}>Fermer l’arbre</button>
+          </Menu>
         </header>
         <div className="body">
-          <Sidebar currentId={currentId} view={route.view} />
-          <main className="main">{page}</main>
+          <Sidebar currentId={currentId} view={route.view} open={listOpen} onClose={() => setListOpen(false)} />
+          <main className="main" ref={mainRef}>
+            <ErrorBoundary resetKey={`${tree?.id}/${route.view}/${route.arg ?? ''}`}>
+              <Suspense fallback={<div className="loading center">Chargement…</div>}>{page}</Suspense>
+            </ErrorBoundary>
+          </main>
         </div>
-        {palette && <Palette onClose={() => setPalette(false)} />}
+        {palette && <Palette recent={recent.filter((id) => id !== currentId)} commands={commands} onClose={() => setPalette(false)} />}
         {reimport && (
           <ReimportDialog
             initialFile={reimport.file}
@@ -638,23 +762,21 @@ export function App() {
             }}
           />
         )}
+        {newTreeOpen && <NewTreeDialog onCreate={newTree} onClose={() => setNewTreeOpen(false)} />}
         {adding && <AddPersonDialog relation="none" onClose={() => setAdding(false)} />}
         {exportChoice !== null && (
-          <div className="palette-backdrop" onMouseDown={() => setExportChoice(null)}>
-            <div className="help-box export-box" onMouseDown={(e) => e.stopPropagation()}>
-              <h2>Exporter l’arbre</h2>
+          <Modal title="Exporter l’arbre" onClose={() => setExportChoice(null)}>
               <button className="export-choice" autoFocus onClick={() => (setExportChoice(null), editor.exportFile('zip'))}>
-                <b>📦 Archive {db?.v7 ? 'GEDZIP (.gdz)' : '.zip'} complète</b>
+                <b>Archive {db?.v7 ? 'GEDZIP (.gdz)' : '.zip'} complète</b>
                 <span>Arbre + {exportChoice} photo{exportChoice > 1 ? 's' : ''} / document{exportChoice > 1 ? 's' : ''}. Pour sauvegarder ou rouvrir ici plus tard.</span>
               </button>
               <button className="export-choice" onClick={() => (setExportChoice(null), editor.exportFile('ged'))}>
-                <b>📄 Fichier .ged seul</b>
+                <b>Fichier .ged seul</b>
                 <span>Pour réimporter dans Filae ou un autre logiciel (les photos ajoutées ici n’y seront pas incluses).</span>
               </button>
-            </div>
-          </div>
+          </Modal>
         )}
-        <div className="toasts">
+        <div className="toasts" role="status" aria-live="polite">
           {toasts.map((t) => (
             <div key={t.id} className={`toast ${t.error ? 'error' : ''}`}>
               <span>{t.text}</span>
@@ -678,11 +800,9 @@ export function App() {
           />
         )}
         {help && (
-          <div className="palette-backdrop" onMouseDown={() => setHelp(false)}>
-            <div className="help-box" onMouseDown={(e) => e.stopPropagation()}>
-              <h2>Raccourcis clavier</h2>
-              <dl>
-                <dt><kbd>/</kbd> ou <kbd>Ctrl</kbd>+<kbd>K</kbd></dt><dd>Rechercher une personne</dd>
+          <Modal title="Raccourcis clavier" onClose={() => setHelp(false)}>
+              <dl className="help-keys">
+                <dt><kbd>/</kbd> ou <kbd>Ctrl</kbd>+<kbd>K</kbd></dt><dd>Rechercher une personne, un nom, un lieu, une action</dd>
                 <dt><kbd>L</kbd></dt><dd>Filtrer la liste de gauche (puis <kbd>↑</kbd> <kbd>↓</kbd> <kbd>↵</kbd>)</dd>
                 <dt><kbd>F</kbd> / <kbd>A</kbd> / <kbd>D</kbd></dt><dd>Fiche / Ascendance / Descendance</dd>
                 <dt><kbd>P</kbd> / <kbd>M</kbd></dt><dd>Aller au père / à la mère</dd>
@@ -692,11 +812,11 @@ export function App() {
                 <dt><kbd>N</kbd></dt><dd>Nouvelle personne</dd>
                 <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></dt><dd>Annuler / rétablir</dd>
                 <dt><kbd>Ctrl</kbd>+<kbd>S</kbd></dt><dd>Exporter le fichier .ged</dd>
+                <dt><kbd>Ctrl</kbd>+<kbd>↵</kbd></dt><dd>Valider la fenêtre ouverte</dd>
               </dl>
-              <button className="btn" onClick={() => setHelp(false)}>Fermer</button>
-            </div>
-          </div>
+          </Modal>
         )}
+        <DialogHost />
       </div>
       </FavoritesProvider>
       </EditorContext.Provider>

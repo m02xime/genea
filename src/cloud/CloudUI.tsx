@@ -1,6 +1,8 @@
 import { frenchError } from './errors'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { askConfirm } from '../components/dialogs'
 import { Field, Modal } from '../components/forms'
+import { Menu } from '../components/Menu'
 import { href } from '../router'
 import { getPref, setPref } from '../storage'
 import { useAuth } from './auth'
@@ -79,6 +81,7 @@ export function LoginDialog({ onClose }: { onClose: () => void }) {
     <Modal
       title="Se connecter"
       onClose={close}
+      guard={false}
       onSubmit={busy ? undefined : sent ? verify : send}
       submitLabel={sent ? (busy ? 'Vérification…' : 'Se connecter') : busy ? 'Envoi…' : 'Recevoir l’e-mail'}
     >
@@ -159,22 +162,13 @@ interface AccountProps {
 export function AccountMenu({ status, hasTree, onPublish, onConflict, onSignOut }: AccountProps) {
   const { user, loading } = useAuth()
   const [login, setLogin] = useState(false)
-  const [open, setOpen] = useState(false)
-  const box = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const close = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false)
-    window.addEventListener('mousedown', close)
-    return () => window.removeEventListener('mousedown', close)
-  }, [open])
 
   if (!cloudEnabled || loading) return null
   if (!user) {
     return (
       <>
         <button className="btn small" onClick={() => setLogin(true)} title="Retrouver vos arbres sur tous vos appareils">
-          👤 Se connecter
+          Se connecter
         </button>
         {login && <LoginDialog onClose={() => setLogin(false)} />}
       </>
@@ -184,24 +178,17 @@ export function AccountMenu({ status, hasTree, onPublish, onConflict, onSignOut 
   const st = STATUS[status]
   const action = status === 'local' && hasTree ? onPublish : status === 'conflict' ? onConflict : undefined
   return (
-    <div className="account" ref={box}>
+    <div className="account">
       {hasTree && (
         <button className={`sync sync-${status}`} onClick={action} disabled={!action} title={st.title}>
           <span className={status === 'saving' ? 'spin' : ''}>{st.icon}</span> {st.text}
         </button>
       )}
-      <button className="avatar" onClick={() => setOpen(!open)} title={user.email}>
-        {(user.email ?? '?')[0].toUpperCase()}
-      </button>
-      {open && (
-        <div className="account-menu">
-          <div className="account-email">{user.email}</div>
-          <a href={href('arbres')} onClick={() => setOpen(false)}>
-            🗂 Mes arbres
-          </a>
-          <button onClick={() => (setOpen(false), onSignOut())}>↪ Se déconnecter</button>
-        </div>
-      )}
+      <Menu button={(user.email ?? '?')[0].toUpperCase()} label={`Compte : ${user.email}`} buttonClass="avatar">
+        <div className="account-email">{user.email}</div>
+        <a href={href('arbres')}>Mes arbres</a>
+        <button onClick={onSignOut}>Se déconnecter</button>
+      </Menu>
     </div>
   )
 }
@@ -310,7 +297,8 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
 
   const remove = (m: Member) =>
     run(async () => {
-      if (!window.confirm(`Retirer l’accès de ${m.email} à « ${name} » ?\nL’arbre restera sur ses appareils, mais ne sera plus synchronisé.`)) return
+      const text = `« ${name} » restera sur ses appareils, mais ne sera plus synchronisé.`
+      if (!(await askConfirm(`Retirer l’accès de ${m.email} ?`, { text, confirm: 'Retirer', danger: true }))) return
       await removeMember(treeId, m.email)
       await refresh()
     })
@@ -318,14 +306,15 @@ export function ShareDialog({ treeId, name, isOwner, ownerEmail, onLeft, onClose
   const leave = () =>
     run(async () => {
       if (!user?.email) return
-      if (!window.confirm(`Quitter l’arbre partagé « ${name} » ?\nIl restera sur cet appareil, mais ne recevra plus les modifications.`)) return
+      const text = 'L’arbre restera sur cet appareil, mais ne recevra plus les modifications.'
+      if (!(await askConfirm(`Quitter « ${name} » ?`, { text, confirm: 'Quitter', danger: true }))) return
       await removeMember(treeId, user.email)
       onLeft()
       onClose()
     })
 
   return (
-    <Modal title={`Partager « ${name} »`} onClose={onClose} onSubmit={isOwner && !busy && email.trim() ? invite : undefined} submitLabel="Inviter">
+    <Modal title={`Partager « ${name} »`} onClose={onClose} onSubmit={isOwner && !busy && email.trim() ? invite : undefined} submitLabel="Inviter" guard={false}>
       <p className="muted small">
         Les personnes invitées retrouvent l’arbre dans « 🗂 Mes arbres » en se connectant avec leur adresse (le compte est créé à la première
         connexion). Elles peuvent le consulter et le modifier, ainsi que ses médias ; chacun voit les modifications des autres en quelques

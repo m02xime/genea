@@ -20,7 +20,7 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 - **Plusieurs arbres** : bibliothèque locale (IndexedDB), chacun avec ses médias, son historique et sa dernière personne consultée ;
   sélecteur d'arbre dans la barre du haut, page « Mes arbres » réunissant les arbres de l'appareil et ceux du compte.
   Ajout depuis un `.ged` / `.zip` / `.gdz` ou à partir de zéro ; le dernier arbre ouvert est rouvert automatiquement.
-- Mise à jour depuis une nouvelle version du fichier (menu 📂, bouton de l'accueil ou dépôt du `.ged` / `.zip` / `.gdz` sur l'app) :
+- Mise à jour depuis une nouvelle version du fichier (menu ⋯, bouton de l'accueil ou dépôt du `.ged` / `.zip` / `.gdz` sur l'app) :
   comparatif des personnes ajoutées / disparues, l'arbre garde son lien avec le compte en ligne, annulable avec `Ctrl+Z`.
 - Encodages : UTF-8, UTF-16, ANSI/Windows-1252, ANSEL (détection automatique, y compris les fichiers mal étiquetés).
 - **GEDCOM 5.5 / 5.5.1 et GEDCOM 7.0** (version lue dans l'en-tête) : en 7.0, médias en enregistrements partagés (`OBJE` à plusieurs fichiers,
@@ -39,6 +39,11 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
   à défaut, balise `_ROOT` ou `_SOSA 1` du fichier, sinon première personne du fichier : « ⤓ Sosa 1 » ou `Début` pour y revenir, et numéro Sosa
   de la personne centrale par rapport à elle) et descendance dépliable.
 - Index des patronymes, des lieux et des sources (fiche de source avec auteur, dépôt d'archives, cote et documents joints) ; tableau de bord statistique.
+- **Lien de parenté** entre deux personnes : nom du lien (cousin germain, grand-oncle…), ancêtres communs, chemin de chaque côté,
+  autres liens par le sang (implexe) ou, à défaut, chemin par alliance. Le lien avec le Sosa 1 est rappelé sous le nom sur chaque fiche.
+- **Vérifier l'arbre** : dates incohérentes, âges surprenants, doublons probables, liens à revoir (une alerte peut être déclarée exacte),
+  et pistes de recherche (ascendants directs du Sosa 1 auxquels il manque un parent, une date ou un lieu).
+- Recherche rapide de personnes, de noms, de lieux et d'actions, avec les dernières personnes consultées.
 - Carte du monde des lieux (Leaflet), filtrable par naissances / mariages / décès, et par lignée : tout l'arbre,
   ascendants directs du Sosa 1, côté paternel ou côté maternel ; « Recadrer » ajuste le zoom sur les lieux affichés. Les coordonnées du fichier (`MAP LATI/LONG`) sont utilisées si présentes ;
   sinon, sur demande, les lieux sont localisés via geo.api.gouv.fr (communes françaises, grâce au code INSEE ou postal) puis Nominatim/OpenStreetMap.
@@ -57,7 +62,7 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
   une page web enregistrée ou un format inconnu est proposé en téléchargement (seuls images, PDF, texte, son et vidéo s'ouvrent dans un onglet).
 - **Compte en ligne (optionnel)** : connexion par lien magique (e-mail, sans mot de passe), « Mes arbres », synchronisation automatique
   de l'arbre et des médias, détection des modifications faites sur un autre appareil. Sans configuration Supabase, l'application reste en mode local.
-- Liste latérale virtualisée et filtrable (fluide sur de gros arbres), thème clair/sombre.
+- Liste latérale virtualisée et filtrable (fluide sur de gros arbres), ouverte en tiroir (☰) sur téléphone ; thème clair/sombre ; impression de chaque page.
 
 ## Raccourcis clavier
 
@@ -72,6 +77,7 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 | `N` | Nouvelle personne |
 | `Ctrl+Z` / `Ctrl+Y` | Annuler / rétablir |
 | `Ctrl+S` | Exporter le `.ged` |
+| `Ctrl+↵` | Valider la fenêtre ouverte |
 | `?` | Aide |
 
 ## Structure

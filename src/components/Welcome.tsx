@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import type { NewPersonInput } from '../gedcom/edit'
 import type { Sex } from '../gedcom/model'
+import { openOnKey } from './forms'
 
 interface Props {
   onFile: (name: string, buffer: ArrayBuffer) => void
@@ -14,14 +15,20 @@ interface Props {
 export function Welcome({ onFile, onNewTree, loading, error, cloud }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
+  const [problem, setProblem] = useState<string>()
 
   const read = async (file?: File) => {
     if (file) onFile(file.name, await file.arrayBuffer())
   }
 
   const loadExample = async () => {
-    const res = await fetch('./exemple.ged')
-    onFile('exemple.ged', await res.arrayBuffer())
+    setProblem(undefined)
+    const buffer = await fetch('./exemple.ged').then(
+      (res) => (res.ok ? res.arrayBuffer() : undefined),
+      () => undefined,
+    )
+    if (buffer) onFile('exemple.ged', buffer)
+    else setProblem('L’exemple n’a pas pu être chargé : vérifiez votre connexion.')
   }
 
   return (
@@ -42,7 +49,7 @@ export function Welcome({ onFile, onNewTree, loading, error, cloud }: Props) {
         onClick={() => input.current?.click()}
         role="button"
         tabIndex={0}
-        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && input.current?.click()}
+        onKeyDown={openOnKey}
       >
         <div className="welcome-icon">🌳</div>
         <h1>Explorez votre arbre généalogique</h1>
@@ -52,8 +59,16 @@ export function Welcome({ onFile, onNewTree, loading, error, cloud }: Props) {
           ou <u>cliquez pour le choisir</u>.
         </p>
         {loading && <p className="loading">Lecture du fichier…</p>}
-        {error && <p className="error">{error}</p>}
-        <input ref={input} type="file" hidden onChange={(e) => read(e.target.files?.[0])} />
+        {(error ?? problem) && (
+          <p className="error" role="alert">
+            {error ?? problem}
+          </p>
+        )}
+        <input ref={input} type="file" hidden onChange={(e) => {
+            const f = e.target.files?.[0]
+            e.target.value = '' // le même fichier peut être choisi à nouveau après une erreur
+            read(f)
+          }} />
       </div>
       <p className="welcome-foot">
         Le fichier reste sur votre ordinateur : rien n’est envoyé sur internet (sauf les noms de lieux si vous demandez à les localiser sur la carte).{' '}
@@ -92,13 +107,13 @@ function NewTree({ onCreate }: { onCreate: (first: NewPersonInput) => void }) {
       >
         <p className="muted small">Saisissez la première personne de l’arbre (vous-même, en général).</p>
         <div className="grid2">
-          <input placeholder="Prénom(s)" value={given} onChange={(e) => setGiven(e.target.value)} />
-          <input placeholder="NOM" value={surname} onChange={(e) => setSurname(e.target.value.toUpperCase())} />
-          <input placeholder="Date de naissance (ex. 12/03/1985)" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
-          <input placeholder="Lieu de naissance" value={birthPlace} onChange={(e) => setBirthPlace(e.target.value)} />
+          <input aria-label="Prénom(s)" placeholder="Prénom(s)" value={given} onChange={(e) => setGiven(e.target.value)} />
+          <input aria-label="Nom" placeholder="NOM" value={surname} onChange={(e) => setSurname(e.target.value.toUpperCase())} />
+          <input aria-label="Date de naissance" placeholder="Date de naissance (ex. 12/03/1985)" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
+          <input aria-label="Lieu de naissance" placeholder="Lieu de naissance" value={birthPlace} onChange={(e) => setBirthPlace(e.target.value)} />
         </div>
         <div className="new-tree-foot">
-          <select value={sex} onChange={(e) => setSex(e.target.value as Sex)}>
+          <select aria-label="Sexe" value={sex} onChange={(e) => setSex(e.target.value as Sex)}>
             <option value="U">Sexe…</option>
             <option value="M">Homme</option>
             <option value="F">Femme</option>

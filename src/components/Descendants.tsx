@@ -87,7 +87,8 @@ export function Descendants({ id }: { id: string }) {
         {root.birth && (
           <>
             {' '}
-            Né{root.sex === 'F' ? 'e' : ''} <EventLine e={root.birth} />.
+            {root.birth.tag === 'BIRT' ? 'Né' : 'Baptisé'}
+            {root.sex === 'F' ? 'e' : ''} <EventLine e={root.birth} sentence />.
           </>
         )}
       </p>

@@ -9,7 +9,10 @@ import { readBinding } from '../cloud/sync'
 import { ShareDialog } from '../cloud/CloudUI'
 import { deleteTree as deleteCloudTree, listTrees, removeMember, renameTree as renameCloudTree, type TreeSummary } from '../cloud/trees'
 import type { TreeInfo } from '../storage'
+import { askConfirm, askText } from './dialogs'
 import { Field, Modal } from './forms'
+import { Icon } from './Icon'
+import { Menu } from './Menu'
 
 export interface LibraryActions {
   openLocal: (localId: string) => Promise<void>
@@ -38,15 +41,15 @@ const when = (t: number) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'mediu
 
 // ——— Ajout ———
 
-export function AddTreeButtons({ actions, compact }: { actions: LibraryActions; compact?: boolean }) {
+function AddTreeButtons({ actions }: { actions: LibraryActions }) {
   const input = useRef<HTMLInputElement>(null)
   const [creating, setCreating] = useState(false)
   return (
     <div className="tree-add">
-      <button className={`btn ${compact ? 'small' : 'primary'}`} onClick={() => input.current?.click()}>
+      <button className="btn primary" onClick={() => input.current?.click()}>
         ＋ Ajouter un arbre (.ged / .zip / .gdz)
       </button>
-      <button className={`btn ${compact ? 'small' : ''}`} onClick={() => setCreating(true)}>
+      <button className="btn" onClick={() => setCreating(true)}>
         ＋ Nouvel arbre vide
       </button>
       <input
@@ -118,7 +121,6 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
   const [cloud, setCloud] = useState<TreeSummary[] | null>(null)
   const [cloudError, setCloudError] = useState<string>()
   const [busy, setBusy] = useState<string>()
-  const [menu, setMenu] = useState<string>()
   const [share, setShare] = useState<Entry>()
   /** arbre partagé par un autre compte */
   const sharedWithMe = (e: Entry) => !!user && !!e.cloud && e.cloud.owner !== user.id
@@ -158,7 +160,6 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key)
-    setMenu(undefined)
     try {
       await fn()
     } catch (e) {
@@ -172,7 +173,7 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
 
   const rename = (e: Entry) =>
     run(e.key, async () => {
-      const name = window.prompt('Nouveau nom de l’arbre', e.name)?.trim()
+      const name = await askText('Renommer l’arbre', e.name, 'Renommer')
       if (!name || name === e.name) return
       if (e.localId) await actions.renameLocal(e.localId, name)
       else if (e.cloudId) await renameCloudTree(e.cloudId, name)
@@ -184,7 +185,7 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
       const warn = e.cloudId
         ? 'Il restera dans votre compte en ligne.'
         : 'Il n’est pas sauvegardé en ligne : ses données et médias seront définitivement perdus (exportez-le d’abord si besoin).'
-      if (!window.confirm(`Retirer « ${e.name} » de cet appareil ?\n${warn}`)) return
+      if (!(await askConfirm(`Retirer « ${e.name} » de cet appareil ?`, { text: warn, confirm: 'Retirer', danger: true }))) return
       await actions.removeLocal(e.localId!)
     })
 
@@ -192,13 +193,8 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
     run(e.key, async () => {
       if (!user || !e.cloudId) return
       const also = e.localId ? '\nLa copie de cet appareil sera conservée, mais ne sera plus synchronisée.' : ''
-      if (
-        !window.confirm(
-          `Supprimer définitivement « ${e.name} » de votre compte, avec ses médias en ligne ?${also}\n` +
-            'Les personnes avec qui il est partagé le perdront aussi.\nCette action est irréversible.',
-        )
-      )
-        return
+      const text = `L’arbre et ses médias en ligne seront supprimés, y compris pour les personnes avec qui il est partagé. Cette action est irréversible.${also}`
+      if (!(await askConfirm(`Supprimer « ${e.name} » de votre compte ?`, { text, confirm: 'Supprimer définitivement', danger: true }))) return
       await deleteCloudTree(user.id, e.cloudId)
       actions.cloudDeleted(e.cloudId)
       await refreshCloud()
@@ -208,7 +204,7 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
     run(e.key, async () => {
       if (!user?.email || !e.cloudId) return
       const also = e.localId ? '\nLa copie de cet appareil sera conservée, mais ne recevra plus les modifications.' : ''
-      if (!window.confirm(`Quitter l’arbre partagé « ${e.name} » ?${also}`)) return
+      if (!(await askConfirm(`Quitter « ${e.name} » ?`, { text: `Vous n’aurez plus accès à cet arbre partagé en ligne.${also}`, confirm: 'Quitter', danger: true }))) return
       await removeMember(e.cloudId, user.email)
       actions.cloudDeleted(e.cloudId)
       await refreshCloud()
@@ -246,21 +242,14 @@ export function TreeLibrary({ local, currentLocalId, actions }: Props) {
                   👥
                 </button>
               )}
-              <button className="iconbtn" title="Renommer" disabled={!!busy} onClick={() => rename(e)}>
-                ✎
+              <button className="iconbtn" title="Renommer" aria-label={`Renommer « ${e.name} »`} disabled={!!busy} onClick={() => rename(e)}>
+                <Icon name="edit" />
               </button>
-              <div className="tree-more">
-                <button className="iconbtn" title="Supprimer…" disabled={!!busy} onClick={() => setMenu(menu === e.key ? undefined : e.key)}>
-                  🗑
-                </button>
-                {menu === e.key && (
-                  <div className="account-menu" onMouseLeave={() => setMenu(undefined)}>
-                    {e.localId && <button onClick={() => removeLocal(e)}>💻 Retirer de cet appareil</button>}
-                    {e.cloudId && user && !sharedWithMe(e) && <button onClick={() => removeCloud(e)}>☁ Supprimer du compte</button>}
-                    {sharedWithMe(e) && <button onClick={() => leave(e)}>👥 Quitter l’arbre partagé</button>}
-                  </div>
-                )}
-              </div>
+              <Menu button={<Icon name="trash" />} label={`Supprimer « ${e.name} »…`} disabled={!!busy}>
+                {e.localId && <button onClick={() => removeLocal(e)}>Retirer de cet appareil</button>}
+                {e.cloudId && user && !sharedWithMe(e) && <button onClick={() => removeCloud(e)}>Supprimer du compte</button>}
+                {sharedWithMe(e) && <button onClick={() => leave(e)}>Quitter l’arbre partagé</button>}
+              </Menu>
             </li>
           )
         })}

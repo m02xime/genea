@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { gregorianToRepublican, MONTH_NAMES_FR, parseDate, unwrapDate, REP_LAST_YEAR, REP_MONTH_NAMES, republicanToGregorian, roman } from '../gedcom/dates'
 import { dateValueToGedcom, emptyDate, isRange, parseDateValue, QUALIFIERS, type Calendar, type DatePart, type DateValue, type Qualifier } from '../gedcom/dateParts'
 import { toGedcomDate } from '../gedcom/dateInput'
@@ -7,6 +7,7 @@ import { lifespan, normalize, splitPlace, type LatLon, type Person } from '../ge
 import { rememberCoords, suggestFrance, suggestWorld, type PlaceSuggestion } from '../geo'
 import { searchPersons } from '../search'
 import { SexDot, useDb } from './common'
+import { Icon } from './Icon'
 
 // ——— Fenêtre modale ———
 
@@ -15,52 +16,132 @@ interface ModalProps {
   onClose: () => void
   onSubmit?: () => void
   children: ReactNode
-  footer?: ReactNode
   submitLabel?: string
+  submitDanger?: boolean
   danger?: ReactNode
   wide?: boolean
+  /** demande confirmation avant de fermer si quelque chose a été saisi (par défaut) */
+  guard?: boolean
 }
 
-export function Modal({ title, onClose, onSubmit, children, submitLabel = 'Enregistrer', danger, wide }: ModalProps) {
+// Fenêtres ouvertes, de la plus ancienne à la plus récente : seule celle du dessus répond au clavier
+const openModals: object[] = []
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled):not([hidden]), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]'
+
+export function Modal({ title, onClose, onSubmit, children, submitLabel = 'Enregistrer', submitDanger, danger, wide, guard = true }: ModalProps) {
   const box = useRef<HTMLFormElement>(null)
+  const titleId = useId()
+  /** une saisie a eu lieu : un clic à côté ou Échap ne doit pas la faire perdre */
+  const touched = useRef(false)
+  const [leaving, setLeaving] = useState(false)
+  const leavingRef = useRef(leaving)
+  leavingRef.current = leaving
+
+  const tryClose = () => (guard && onSubmit && touched.current ? setLeaving(true) : onClose())
+  const closeRef = useRef(tryClose)
+  closeRef.current = tryClose
+
   useEffect(() => {
-    const first = box.current?.querySelector<HTMLElement>('input:not([type=radio]), textarea, select')
-    first?.focus()
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const me = {}
+    openModals.push(me)
+    const before = document.activeElement as HTMLElement | null
+    if (!box.current?.contains(before)) {
+      const first = box.current?.querySelector<HTMLElement>('.modal-body input:not([type=radio]):not([hidden]), .modal-body textarea, .modal-body select')
+      ;(first ?? box.current?.querySelector<HTMLElement>('[type=submit]') ?? box.current)?.focus()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (openModals[openModals.length - 1] !== me) return
+      if (e.key === 'Escape') {
+        if (leavingRef.current) setLeaving(false)
+        else closeRef.current()
+      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault()
+        box.current?.requestSubmit()
+      } else if (e.key === 'Tab') {
+        // La tabulation reste dans la fenêtre
+        const items = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((x) => x.offsetParent !== null)
+        const [first, last] = [items[0], items[items.length - 1]]
+        if (!first) return
+        const at = document.activeElement
+        if (e.shiftKey ? at === first || at === box.current : at === last) {
+          e.preventDefault()
+          ;(e.shiftKey ? last : first).focus()
+        }
+      }
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      openModals.splice(openModals.indexOf(me), 1)
+      if (before?.isConnected) before.focus()
+    }
+  }, [])
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
+    // Une fenêtre peut en contenir une autre (portée React) : seul son propre formulaire compte
+    e.stopPropagation()
     onSubmit?.()
+  }
+  const touch = () => {
+    touched.current = true
   }
 
   return (
-    <div className="palette-backdrop" onMouseDown={onClose}>
-      <form ref={box} className={`modal ${wide ? 'wide' : ''}`} onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
+    <div className="palette-backdrop" onMouseDown={(e) => e.target === e.currentTarget && tryClose()}>
+      <form
+        ref={box}
+        className={`modal ${wide ? 'wide' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onSubmit={submit}
+        onInput={touch}
+        onDrop={touch}
+        onClick={(e) => (e.target as Element).closest('.modal-body .seg:not(.tabs-seg) button') && touch()}
+      >
         <header className="modal-head">
-          <h2>{title}</h2>
-          <button type="button" className="iconbtn" onClick={onClose} aria-label="Fermer">
-            ✕
+          <h2 id={titleId}>{title}</h2>
+          <button type="button" className="iconbtn" onClick={tryClose} aria-label="Fermer" title="Fermer (Échap)">
+            <Icon name="close" />
           </button>
         </header>
         <div className="modal-body">{children}</div>
-        <footer className="modal-foot">
-          {danger}
-          <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>
-            Annuler
-          </button>
-          {onSubmit && (
-            <button type="submit" className="btn primary">
-              {submitLabel}
+        {leaving ? (
+          <footer className="modal-foot leaving" role="alert">
+            <span className="spacer">Abandonner les modifications ?</span>
+            <button type="button" className="btn danger" onClick={onClose}>
+              Abandonner
             </button>
-          )}
-        </footer>
+            <button type="button" className="btn primary" autoFocus onClick={() => setLeaving(false)}>
+              Continuer la saisie
+            </button>
+          </footer>
+        ) : (
+          <footer className="modal-foot">
+            {danger}
+            <span className="spacer" />
+            <button type="button" className="btn" onClick={onClose}>
+              {onSubmit ? 'Annuler' : 'Fermer'}
+            </button>
+            {onSubmit && (
+              <button type="submit" className={`btn primary ${submitDanger ? 'destructive' : ''}`}>
+                {submitLabel}
+              </button>
+            )}
+          </footer>
+        )}
       </form>
     </div>
   )
+}
+
+/** Zone cliquable (role="button") : Entrée et Espace valent un clic. */
+export const openOnKey = (e: ReactKeyboardEvent<HTMLElement>) => {
+  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+  e.preventDefault()
+  e.currentTarget.click()
 }
 
 export function Field({ label, children, hint, className }: { label: string; children: ReactNode; hint?: ReactNode; className?: string }) {
@@ -466,14 +547,29 @@ export function PlaceField({ label, value, onChange }: { label: string; value: s
 
 // ——— Choix d'une personne existante ———
 
-export function PersonPicker({ onPick, exclude = [] }: { onPick: (p: Person) => void; exclude?: string[] }) {
+export function PersonPicker({ onPick, exclude = [], focus = true }: { onPick: (p: Person) => void; exclude?: string[]; focus?: boolean }) {
   const db = useDb()
   const [q, setQ] = useState('')
   const [picked, setPicked] = useState<string>()
-  const results = useMemo(() => (q.trim() ? searchPersons(db.personList, q, 30).filter((p) => !exclude.includes(p.id)) : []), [db, q, exclude])
+  const found = useMemo(() => (q.trim() ? searchPersons(db.personList, q, 30) : []), [db, q])
+  const results = found.filter((p) => !exclude.includes(p.id))
   return (
     <div className="picker">
-      <input type="search" placeholder="Rechercher par nom, prénom, année…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+      <input
+        type="search"
+        placeholder="Rechercher par nom, prénom, année…"
+        aria-label="Rechercher une personne"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        autoFocus={focus}
+        onKeyDown={(e) => {
+          // Entrée choisit la première personne trouvée (au lieu de valider la fenêtre sans choix)
+          if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || !results.length || results.some((p) => p.id === picked)) return
+          e.preventDefault()
+          setPicked(results[0].id)
+          onPick(results[0])
+        }}
+      />
       <div className="picker-results">
         {results.map((p) => (
           <button
