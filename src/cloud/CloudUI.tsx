@@ -167,7 +167,7 @@ export function AccountMenu({ status, hasTree, onPublish, onConflict, onSignOut 
   if (!user) {
     return (
       <>
-        <button className="btn small" onClick={() => setLogin(true)} title="Retrouver vos arbres sur tous vos appareils">
+        <button className="btn small login-btn" onClick={() => setLogin(true)} title="Retrouver vos arbres sur tous vos appareils">
           Se connecter
         </button>
         {login && <LoginDialog onClose={() => setLogin(false)} />}

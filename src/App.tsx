@@ -693,6 +693,12 @@ export function App() {
             </button>
             {/* Un arbre doit d'abord être enregistré en ligne pour être partagé */}
             {user && <button onClick={openShare}>Partager…</button>}
+            {/* Sur téléphone, le bouton de la barre du haut laisse sa place au nom de l'arbre */}
+            {cloudEnabled && !authLoading && !user && (
+              <button className="narrow-only" onClick={() => setLoginOpen(true)}>
+                Se connecter…
+              </button>
+            )}
             <button onClick={print}>Imprimer la page</button>
             <div className="menu-sep" />
             <button onClick={() => setThemeOpen(true)}>Apparence…</button>

@@ -913,7 +913,7 @@ p.welcome-cloud { text-align: center; }
 }
 
 /* ——— Liste des personnes en tiroir ——— */
-.list-btn, .sidebar-close, .sidebar-backdrop { display: none; }
+.list-btn, .sidebar-close, .sidebar-backdrop, .narrow-only { display: none; }
 @media (max-width: 900px) {
   .list-btn { display: inline-flex; }
   .sidebar {
@@ -929,7 +929,8 @@ p.welcome-cloud { text-align: center; }
   .searchbtn { padding: 7px 10px; }
 }
 @media (max-width: 600px) {
-  .brand, .topbar .export-btn { display: none; }
+  .brand, .topbar .export-btn, .topbar .login-btn { display: none; }
+  .narrow-only { display: block; }
   .topbar { gap: 4px; padding: 6px 8px 4px; row-gap: 4px; }
   .treeswitch { flex: 1; }
   .treeswitch-btn { max-width: 100%; padding: 7px 10px; }
