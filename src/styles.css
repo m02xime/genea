@@ -975,3 +975,93 @@ p.welcome-cloud { text-align: center; }
   .card, .person-head { border: 1px solid var(--line); }
   .timeline > li, .chip, .stat { break-inside: avoid; }
 }
+
+/* ——— Statistiques et recherche ——— */
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.filters select { font: inherit; font-size: 0.88rem; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; max-width: 100%; }
+.bar-btn { width: 100%; border: 0; background: none; font: inherit; font-size: 0.88rem; text-align: left; cursor: pointer; }
+.bar-btn:not(:disabled):hover { background: var(--accent-soft); }
+.bar-btn:disabled { cursor: default; }
+.bar-btn.wide-n { grid-template-columns: minmax(80px, 140px) 1fr 84px; }
+.measure { margin: 0 0 8px; }
+.measure b { font: 600 1.5rem var(--serif); }
+.stats-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.dash-grid.one { grid-template-columns: minmax(0, 1fr); }
+.stats-page .dash-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.stats-page .dash-grid.one { grid-template-columns: minmax(0, 1fr); }
+.mini-table { border-collapse: collapse; font-size: 0.9rem; }
+.mini-table th { text-align: left; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.mini-table th, .mini-table td { padding: 4px 12px 4px 0; vertical-align: top; }
+.act { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 5px 0; }
+.act-text { min-width: 0; font-size: 0.93rem; }
+.act.closed .act-text { opacity: 0.6; }
+.act .btn { flex-shrink: 0; }
+.clues summary { cursor: pointer; color: var(--accent); }
+.front-body { flex: 1; min-width: 0; }
+.front-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.front-missing { color: var(--accent); font-size: 0.85rem; }
+.research details.card > summary { cursor: pointer; }
+.reading { margin-left: 8px; padding: 1px 8px; border-radius: 99px; font-size: 0.8rem; background: var(--panel-2); border: 1px solid var(--line); }
+.reading-trouve { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.picked { display: flex; flex-wrap: wrap; gap: 6px; }
+.table-scroll { overflow-x: auto; border-radius: var(--radius); margin-bottom: 10px; }
+.table.gaps { min-width: 860px; }
+.table.gaps td { font-size: 0.9rem; }
+.gap { border: 0; background: none; padding: 1px 5px; border-radius: 6px; font: inherit; color: var(--muted); text-align: left; }
+.gap-legend .gap { margin-left: 8px; }
+.gap-complet b { color: var(--accent); }
+.gap-imprecis b { color: light-dark(#9a5b00, #e0a84a); }
+.gap-manquant b { color: light-dark(#b83224, #ef8478); }
+button.gap:not(:disabled) { cursor: pointer; }
+button.gap:not(:disabled):hover { background: var(--accent-soft); }
+.gap-detail { max-width: 240px; margin-top: 4px; }
+.periods { margin: 0; display: grid; gap: 8px; }
+.periods dd { margin: 0 0 0 12px; }
+.history { list-style: none; margin: 0; padding: 0; }
+.history li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.history li:last-child { border-bottom: 0; }
+.history .btn { flex-shrink: 0; }
+.merge-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.merge-table th { width: 90px; text-align: left; font-size: 0.85rem; color: var(--muted); font-weight: 500; }
+.merge-table th, .merge-table td { padding: 7px 8px 7px 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+
+/* ——— Roue et liste d'ascendance, déplacements ——— */
+.branch-0 { --branch: light-dark(#2a78d6, #3987e5); }
+.branch-1 { --branch: light-dark(#eb6834, #d95926); }
+.branch-2 { --branch: light-dark(#1baf7a, #199e70); }
+.branch-3 { --branch: light-dark(#4a3aa7, #9085e9); }
+.wheel { display: block; margin: 0 auto; max-width: none; height: auto; }
+.wheel text { fill: var(--text); pointer-events: none; }
+.wheel .wheel-life { fill: var(--muted); }
+.wheel-cell { fill: color-mix(in srgb, var(--branch, var(--accent)) 22%, var(--panel)); stroke: var(--panel); stroke-width: 2; }
+.wheel a:hover .wheel-cell { fill: color-mix(in srgb, var(--branch, var(--accent)) 42%, var(--panel)); }
+.wheel a { text-decoration: none; outline: none; }
+.wheel a:focus-visible .wheel-cell { stroke: var(--text); stroke-width: 3; }
+.wheel-unknown .wheel-cell { fill: transparent; stroke: color-mix(in srgb, var(--muted) 55%, transparent); stroke-width: 1; stroke-dasharray: 4 4; }
+.wheel-legend, .moves-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin: 0 0 8px; }
+.wheel-legend i, .moves-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; background: var(--branch); }
+.moves-legend { margin: 0; }
+.moves-legend label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.moves { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px; }
+.moves input[type='range'] { flex: 0 1 220px; accent-color: var(--accent); }
+.route-pin span { display: grid; place-items: center; min-width: 30px; height: 30px; padding: 0 5px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font: 600 12px system-ui, sans-serif; border: 2px solid var(--panel); white-space: nowrap; }
+.ancestry .card + .card { margin-top: 12px; }
+.ancestry-list { list-style: none; margin: 0; padding: 0; }
+.ancestry-list li { display: flex; gap: 10px; padding: 5px 0; break-inside: avoid; }
+.ancestry-list .sosa { align-self: flex-start; min-width: 34px; }
+.ancestry-list .small { display: flex; flex-wrap: wrap; gap: 0 16px; }
+@media (max-width: 900px) {
+  .stats-compare { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .filters .seg { width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .filters .seg button { white-space: nowrap; }
+  .act { flex-direction: column; gap: 4px; }
+}
+@media print {
+  .filters, .act .btn, .check-list .btn, .front-head .linklike, .clues, .toolbar input { display: none !important; }
+  .wheel { width: 100% !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .table-scroll { overflow: visible; }
+  .table.gaps { min-width: 0; }
+  .act { break-inside: avoid; }
+}

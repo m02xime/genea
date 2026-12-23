@@ -1,10 +1,13 @@
 import { useMemo } from 'react'
 import { occupationIndex, occupationKey } from '../gedcom/occupations'
 import { ageAt, splitPlace, unionsOf, type GEvent, type Person } from '../gedcom/model'
-import { checkTree, researchLeads } from '../gedcom/checks'
+import { checkTree } from '../gedcom/checks'
+import { readJournal } from '../gedcom/journal'
+import { researchFront } from '../gedcom/research'
 import { sosaRoot } from '../gedcom/sosa'
 import { href } from '../router'
 import { readIgnored } from './Checks'
+import { readGapsIgnored } from './Research'
 import { PersonChip, PersonLink, useDb } from './common'
 
 interface Props {
@@ -59,7 +62,7 @@ export function Dashboard({ fileName, encoding, homeId, treeId, onReimport }: Pr
   const root = sosaRoot(db)
   const checks = useMemo(() => {
     const ignored = readIgnored(treeId)
-    return { issues: checkTree(db).filter((i) => !ignored.has(i.key)).length, leads: researchLeads(db).length }
+    return { issues: checkTree(db).filter((i) => !ignored.has(i.key)).length, front: researchFront(db, readGapsIgnored(treeId), readJournal(db)).open.length }
   }, [db, treeId])
   // Naissances, mariages et décès dont c'est bientôt l'anniversaire (jour connu, d'ici la fin du mois)
   const today = new Date()
@@ -139,9 +142,10 @@ export function Dashboard({ fileName, encoding, homeId, treeId, onReimport }: Pr
             <a href={href('verifier')}>
               <b>{checks.issues.toLocaleString('fr-FR')}</b> incohérence{checks.issues > 1 ? 's' : ''} à vérifier
             </a>
-            <a href={href('verifier', 'pistes')}>
-              <b>{checks.leads.toLocaleString('fr-FR')}</b> ascendant{checks.leads > 1 ? 's' : ''} à compléter
+            <a href={href('recherche')}>
+              <b>{checks.front.toLocaleString('fr-FR')}</b> ancêtre{checks.front > 1 ? 's' : ''} dont les parents restent à trouver
             </a>
+            <a href={href('statistiques')}>Statistiques : âges, familles, prénoms, distances…</a>
             <a href={href('parente')}>Trouver le lien de parenté entre deux personnes</a>
           </div>
           {anniversaries.length > 0 && (

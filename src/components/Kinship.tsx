@@ -131,7 +131,7 @@ export function Kinship({ arg, currentId }: { arg?: string; currentId?: string }
         <Empty>
           Aucun lien connu dans cet arbre entre ces deux personnes.
           <br />
-          <a href={href('verifier', 'pistes')}>
+          <a href={href('recherche')}>
             <Icon name="check" size={15} /> Voir les pistes de recherche
           </a>
         </Empty>

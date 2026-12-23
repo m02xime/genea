@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import { fullName, lifespan, otherParentsOf, parentsOf, siblingsOf, splitPlace, unionsOf, type Database, type Family, type Person } from '../gedcom/model'
 import { go, href } from '../router'
 import { sosaNumbers, sosaRoot } from '../gedcom/sosa'
@@ -6,6 +6,7 @@ import { getPref, setPref } from '../storage'
 import { Empty, PersonChip, SexDot, useDb } from './common'
 import { AddPersonDialog } from './EditDialogs'
 import { openOnKey } from './forms'
+import { AncestryList, ModeSeg, Wheel, type AncestryMode } from './Wheel'
 
 // Chemin de descente : en remontant vers un ancêtre, on retient l'enfant d'où l'on vient,
 // pour pouvoir redescendre exactement par le même chemin (« une génération en avant »).
@@ -129,16 +130,16 @@ function viewsOf(db: Database, root: Person): PedView[] {
 
 const ZOOM_MIN = 0.3
 const ZOOM_MAX = 2
-const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 1000) / 1000))
 
 /**
  * Déplacement « comme dans un canevas » : glisser avec la souris pour se déplacer,
  * molette (ou les boutons) pour zoomer et dézoomer autour du pointeur.
  */
-function useCanvas(resetKey: string) {
+export function useCanvas(resetKey: string, pref = 'pedZoom', zoomMax = ZOOM_MAX) {
+  const clampZoom = (z: number) => Math.min(zoomMax, Math.max(ZOOM_MIN, Math.round(z * 1000) / 1000))
   const ref = useRef<HTMLDivElement>(null)
   const [zoom, setZoomState] = useState(() => {
-    const z = Number(getPref('pedZoom'))
+    const z = Number(getPref(pref))
     return z ? clampZoom(z) : 1
   })
   const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean; id: number } | null>(null)
@@ -156,7 +157,7 @@ function useCanvas(resetKey: string) {
     anchor.current = { ...(at ?? { x: el.clientWidth / 2, y: el.clientHeight / 2 }), from: anchor.current?.from ?? zoomNow.current }
     zoomNow.current = z
     setZoomState(z)
-    setPref('pedZoom', z === 1 ? null : String(z))
+    setPref(pref, z === 1 ? null : String(z))
   }
   const step = (dir: 1 | -1, at?: { x: number; y: number }) => setZoom(zoomNow.current * (dir > 0 ? 1.2 : 1 / 1.2), at)
 
@@ -173,7 +174,8 @@ function useCanvas(resetKey: string) {
   const center = () => {
     const el = ref.current
     if (!el) return
-    el.scrollTo({ left: 0, top: (el.scrollHeight - el.clientHeight) / 2 })
+    // La roue est centrée ; l'arbre part de la gauche
+    el.scrollTo({ left: pref === 'pedZoom' ? 0 : (el.scrollWidth - el.clientWidth) / 2, top: (el.scrollHeight - el.clientHeight) / 2 })
   }
   useLayoutEffect(center, [resetKey])
 
@@ -185,6 +187,8 @@ function useCanvas(resetKey: string) {
       const pageBottom = parseFloat(getComputedStyle(document.body).paddingBottom) || 0
       const h = Math.floor(window.innerHeight - el.getBoundingClientRect().top - window.scrollY - pageBottom - 16)
       el.style.height = `${Math.max(320, h)}px`
+      // Côté du plus grand carré visible : la roue entière y tient au zoom 100 %
+      el.style.setProperty('--fit', `${Math.max(260, Math.min(el.clientWidth - 22, el.clientHeight - 34))}px`)
     }
     fit()
     const ro = new ResizeObserver(fit)
@@ -276,8 +280,25 @@ function useCanvas(resetKey: string) {
   return { ref, zoom, step, setZoom, center, handlers }
 }
 
-/** Arbre d'ascendance en éventail horizontal (numérotation Sosa-Stradonitz). */
+/** Ascendance d'une personne, dans la présentation choisie. */
 export function Pedigree({ id }: { id: string }) {
+  const [mode, setMode] = useState<AncestryMode>(() => (getPref('pedMode') as AncestryMode | null) ?? 'arbre')
+  const modes = (
+    <ModeSeg
+      mode={mode}
+      onChange={(m) => {
+        setMode(m)
+        setPref('pedMode', m === 'arbre' ? null : m)
+      }}
+    />
+  )
+  if (mode === 'roue') return <Wheel id={id} modes={modes} />
+  if (mode === 'liste') return <AncestryList id={id} modes={modes} />
+  return <PedigreeTree id={id} modes={modes} />
+}
+
+/** Arbre d'ascendance en éventail horizontal (numérotation Sosa-Stradonitz). */
+function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
   const db = useDb()
   const [gens, setGens] = useState(() => Number(getPref('gens')) || 4)
   const [viewKey, setViewKey] = useState('sang')
@@ -476,6 +497,7 @@ export function Pedigree({ id }: { id: string }) {
             {atSosa1 ? ' · racine de l’arbre' : ` de ${short(sosa1)}`}
           </span>
         )}
+        {modes}
         <div className="seg">
           <button onClick={goUp} disabled={!sosa[2] && !sosa[3]} title="Centrer l’arbre sur le parent (↑)">
             ↑ Parent

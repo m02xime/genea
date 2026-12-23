@@ -2,6 +2,7 @@
 // L'arbre garde son identité (et donc son lien avec le compte en ligne) ; l'opération est annulable (Ctrl+Z).
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { keepJournal } from '../gedcom/journal'
 import { isZip, NO_PERSON, readArchive } from '../archive'
 import { decodeGedcom } from '../gedcom/decode'
 import { compareTrees, type Modified } from '../gedcom/compare'
@@ -133,10 +134,12 @@ export function ReimportDialog({ initialFile, onAddAsNew, onClose }: Props) {
       // Le Sosa 1 choisi est gardé si le nouveau fichier n'en désigne pas et si la personne y est encore
       const chosen = sosaRootIsDeclared(d) ? sosaRoot(d)?.id : undefined
       const keep = chosen && !sosaRootIsDeclared(parsed.db) && parsed.db.persons.has(chosen)
+      const before = [...d.roots]
       d.roots.splice(0, d.roots.length, ...parsed.db.roots)
+      keepJournal(before, d)
       if (keep) setSosaRoot(d, chosen)
       return true
-    })
+    }, true)
     if (done) {
       onClose()
       go('accueil')

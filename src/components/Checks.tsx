@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
-import { checkTree, researchLeads, type CheckKind, type Issue } from '../gedcom/checks'
+import { checkTree, type CheckKind, type Issue } from '../gedcom/checks'
 import { fullName, lifespan } from '../gedcom/model'
-import { go, href } from '../router'
+import { href } from '../router'
 import { getPref, setPref } from '../storage'
 import { Empty, SexDot, useDb } from './common'
+import { MergeDialog } from './MergeDialog'
 
 const KINDS: [CheckKind, string, string][] = [
   ['dates', 'Dates incohérentes', 'Un événement ne peut pas avoir eu lieu à cette date.'],
@@ -22,14 +23,14 @@ export function readIgnored(treeId?: string): Set<string> {
   }
 }
 
-/** Contrôle de cohérence et pistes de recherche. */
-export function Checks({ treeId, tab }: { treeId?: string; tab: 'issues' | 'leads' }) {
+/** Contrôle de cohérence de l'arbre. */
+export function Checks({ treeId }: { treeId?: string }) {
   const db = useDb()
   const [ignored, setIgnored] = useState(() => readIgnored(treeId))
   const [showIgnored, setShowIgnored] = useState(false)
+  const [merging, setMerging] = useState<Issue | null>(null)
   const [limits, setLimits] = useState<Record<string, number>>({})
   const issues = useMemo(() => checkTree(db), [db])
-  const leads = useMemo(() => researchLeads(db), [db])
   const active = issues.filter((i) => !ignored.has(i.key))
   const hidden = issues.length - active.length
   const shown = showIgnored ? issues : active
@@ -51,18 +52,12 @@ export function Checks({ treeId, tab }: { treeId?: string; tab: 'issues' | 'lead
     <div className="index-page checks">
       <div className="toolbar">
         <h1>Vérifier l’arbre</h1>
-        <div className="seg">
-          <button className={tab === 'issues' ? 'on' : ''} aria-pressed={tab === 'issues'} onClick={() => go('verifier')}>
-            Incohérences ({active.length.toLocaleString('fr-FR')})
-          </button>
-          <button className={tab === 'leads' ? 'on' : ''} aria-pressed={tab === 'leads'} onClick={() => go('verifier', 'pistes')}>
-            Pistes de recherche ({leads.length.toLocaleString('fr-FR')})
-          </button>
-        </div>
+        <a className="btn" href={href('recherche')}>
+          Recherche en archives
+        </a>
       </div>
 
-      {tab === 'issues' ? (
-        <>
+      <>
           {!shown.length && <Empty>Aucune incohérence trouvée.</Empty>}
           {KINDS.map(([kind, title, hint]) => {
             const list = shown.filter((i) => i.kind === kind)
@@ -86,6 +81,11 @@ export function Checks({ treeId, tab }: { treeId?: string; tab: 'issues' | 'lead
                           ))}
                         </span>
                       </div>
+                      {kind === 'doublons' && i.persons.length > 1 && (
+                        <button className="btn small primary" onClick={() => setMerging(i)}>
+                          Comparer et fusionner
+                        </button>
+                      )}
                       <button className="btn small" onClick={() => toggle(i)} title={ignored.has(i.key) ? 'Signaler à nouveau' : 'C’est exact : ne plus signaler'}>
                         {ignored.has(i.key) ? 'Rétablir' : 'C’est exact'}
                       </button>
@@ -101,31 +101,8 @@ export function Checks({ treeId, tab }: { treeId?: string; tab: 'issues' | 'lead
               {showIgnored ? 'Masquer' : 'Afficher'} {hidden > 1 ? `les ${hidden} alertes écartées` : 'l’alerte écartée'}
             </button>
           )}
-        </>
-      ) : (
-        <section className="card">
-          <p className="muted small">Ascendants directs du Sosa 1 auxquels il manque une information, les plus proches d’abord.</p>
-          {!leads.length && <Empty>Rien à compléter.</Empty>}
-          <ul className="check-list">
-            {leads.slice(0, limits.leads ?? PAGE).map((l) => (
-              <li key={l.person.id}>
-                <div>
-                  <span className="check-persons">
-                    <a href={href('fiche', l.person.id)}>
-                      <span className="sosa">{l.sosa.toLocaleString('fr-FR')}</span> {fullName(l.person)} <span className="muted small">{lifespan(l.person)}</span>
-                    </a>
-                  </span>
-                  <span className="muted small">Manque : {l.missing.join(', ')}</span>
-                </div>
-                <a className="btn small" href={href('fiche', l.person.id)}>
-                  Compléter
-                </a>
-              </li>
-            ))}
-          </ul>
-          {more('leads', leads.length)}
-        </section>
-      )}
+      </>
+      {merging && <MergeDialog a={merging.persons[0]} b={merging.persons[1]} onClose={() => setMerging(null)} />}
     </div>
   )
 }

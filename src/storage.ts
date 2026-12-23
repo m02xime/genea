@@ -1,6 +1,8 @@
 // Bibliothèque locale (IndexedDB) : plusieurs arbres, chacun avec ses médias.
 // localStorage est trop petit pour un GEDCOM ; il ne sert qu'aux préférences.
 
+import { gunzipSync, gzipSync, strFromU8, strToU8 } from 'fflate'
+
 const DB_NAME = 'genea'
 const LEGACY_FILES = 'files' // version 1 : un seul arbre, clé « current »
 const TREES = 'trees'
@@ -84,8 +86,35 @@ export async function renameLocalTree(id: string, name: string) {
 export async function deleteLocalTree(id: string) {
   await tx(TREES, 'readwrite', (s) => s.delete(id))
   await clearMedia(id)
-  for (const k of ['last', 'dirty', 'cloud', 'recent', 'saved', 'fav', 'favAt', 'checksOk']) setPref(`${k}:${id}`, null)
+  await tx(LEGACY_FILES, 'readwrite', (s) => s.delete(versionsKey(id))).catch(() => undefined)
+  for (const k of ['last', 'dirty', 'cloud', 'recent', 'saved', 'fav', 'favAt', 'checksOk', 'gapsOk']) setPref(`${k}:${id}`, null)
 }
+
+// ——— Versions précédentes d'un arbre (compressées) ———
+// Rangées dans le magasin « files », qui ne servait plus : pas de nouvelle version de la base à installer.
+
+export interface TreeVersion {
+  at: number
+  /** ce qui a été fait juste après cette version */
+  label: string
+  persons: number
+  gz: Uint8Array
+}
+
+const MAX_VERSIONS = 20
+const versionsKey = (id: string) => `versions:${id}`
+
+export const listVersions = (id: string) =>
+  tx<TreeVersion[] | undefined>(LEGACY_FILES, 'readonly', (s) => s.get(versionsKey(id))).then((v) => v ?? []).catch(() => [] as TreeVersion[])
+
+/** Garde l'état de l'arbre avant une modification ; les plus anciennes versions laissent leur place. */
+export async function addVersion(id: string, label: string, text: string, persons: number) {
+  const list = await listVersions(id)
+  const next: TreeVersion = { at: Date.now(), label, persons, gz: gzipSync(strToU8(text)) }
+  await tx(LEGACY_FILES, 'readwrite', (s) => s.put([next, ...list].slice(0, MAX_VERSIONS), versionsKey(id)))
+}
+
+export const versionText = (v: TreeVersion) => strFromU8(gunzipSync(v.gz))
 
 // ——— Médias : clé « <id arbre>::<chemin GEDCOM> » ———
 
