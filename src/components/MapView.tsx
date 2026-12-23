@@ -242,7 +242,7 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
     })
   }
   const fitAll = () => {
-    if (located.length) map.current?.fitBounds(L.latLngBounds(located.map((p) => p.coords!)), { padding: [30, 30], maxZoom: 10 })
+    if (located.length) map.current?.flyToBounds(L.latLngBounds(located.map((p) => p.coords!)), { padding: [30, 30], maxZoom: 10, duration: 0.8, animate: !matchMedia('(prefers-reduced-motion: reduce)').matches })
   }
   // Changer de lignée recadre la carte sur les lieux qui restent
   const setLineage = (l: typeof lineage) => {

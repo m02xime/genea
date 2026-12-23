@@ -255,6 +255,7 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
       <button
         key={c.key}
         type="button"
+        data-glide={c.p.id}
         className={classes.filter(Boolean).join(' ')}
         style={at}
         aria-pressed={c.key === chosen}

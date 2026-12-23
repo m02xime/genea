@@ -1061,7 +1061,7 @@ button.tc-pill:hover { border-color: var(--accent); background: var(--accent-sof
 .moves-legend { margin: 0; }
 .moves-legend label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .moves { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px; }
-.moves input[type='range'] { flex: 0 1 220px; accent-color: var(--accent); }
+.moves input[type='range'] { flex: 1 1 120px; min-width: 60px; max-width: 220px; accent-color: var(--accent); }
 .route-pin span { display: grid; place-items: center; min-width: 30px; height: 30px; padding: 0 5px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font: 600 12px system-ui, sans-serif; border: 2px solid var(--panel); white-space: nowrap; }
 .ancestry .card + .card { margin-top: 12px; }
 .ancestry-list { list-style: none; margin: 0; padding: 0; }
@@ -1247,3 +1247,39 @@ del.proposal-line { border-color: var(--line); color: var(--muted); }
   .wheel-legend { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; font-size: 0.78rem; }
 }
 @media print { .bottomnav { display: none !important; } }
+
+/* ——— Mouvements ——— (coupés plus haut si l'appareil demande moins d'animations) */
+:root { --glide: cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
+@keyframes sheet-in { from { transform: translateY(100%); } }
+@keyframes drop-in { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes grow-in { from { transform: scaleX(0); } }
+@keyframes wheel-in { from { opacity: 0; transform: scale(0.94) rotate(-4deg); } }
+/* L'arbre a son propre mouvement : ses cartes glissent d'une place à l'autre */
+.main > *:not(.pedigree-page) { animation: fade-in 0.18s ease-out; }
+.palette-backdrop, .sidebar-backdrop { animation: fade-in 0.16s ease-out; }
+.palette, .modal { animation: rise-in 0.24s var(--glide); }
+.account-menu { animation: fade-in 0.12s ease-out; }
+.tc-panel { animation: drop-in 0.22s var(--glide); }
+.bar span { transform-origin: left; animation: grow-in 0.5s var(--glide); }
+.wheel { transform-origin: center; animation: wheel-in 0.4s var(--glide); }
+.sidebar { transition-timing-function: var(--glide); }
+.btn, .seg button, .tabs a, .iconbtn { transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.1s; }
+.btn:active:not(:disabled), .iconbtn:active:not(:disabled) { transform: scale(0.97); }
+
+.moves-player { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 460px; min-width: 0; }
+.moves-player .btn { min-width: 98px; justify-content: center; white-space: nowrap; }
+.moves-player select { padding: 4px 6px; }
+.moves-text { font-variant-numeric: tabular-nums; }
+.trace { stroke-linecap: round; transition: opacity 0.45s ease-out; }
+.trace-head { transition: opacity 0.2s; }
+.trace-spot { transition: opacity 0.35s ease-out, fill 0.35s, stroke 0.35s; }
+.route-pin span { transition: opacity 0.25s, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.route-pin.waiting { pointer-events: none; }
+.route-pin.waiting span { opacity: 0; transform: scale(0.4); }
+@media (max-width: 600px) {
+  .modal, .modal.wide { animation: sheet-in 0.3s var(--glide); }
+  .moves-player { flex: 1 1 100%; }
+  .moves input[type='range'] { max-width: none; }
+}
