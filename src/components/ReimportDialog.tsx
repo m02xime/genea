@@ -11,7 +11,7 @@ import { useEditor } from '../editor'
 import { storeMedia } from '../media'
 import { go } from '../router'
 import { useDb } from './common'
-import { Modal } from './forms'
+import { Modal, openOnKey } from './forms'
 
 interface Parsed {
   fileName: string
@@ -150,6 +150,7 @@ export function ReimportDialog({ initialFile, onAddAsNew, onClose }: Props) {
       onSubmit={parsed && !busy ? replace : undefined}
       submitLabel={busy ? 'Mise à jour…' : 'Remplacer par cette version'}
       wide
+      guard={false}
       danger={
         parsed &&
         file && (
@@ -178,6 +179,7 @@ export function ReimportDialog({ initialFile, onAddAsNew, onClose }: Props) {
         onClick={() => input.current?.click()}
         role="button"
         tabIndex={0}
+        onKeyDown={openOnKey}
       >
         {busy && !parsed ? (
           'Lecture du fichier…'
@@ -198,8 +200,8 @@ export function ReimportDialog({ initialFile, onAddAsNew, onClose }: Props) {
         <div className="reimport-diff">
           {diff.unrelated && (
             <p className="login-notice">
-              ⚠ Très peu de personnes en commun avec l’arbre ouvert : ce fichier semble être <b>un autre arbre</b>. Pour le garder à part, fermez plutôt
-              utilisez « Ajouter comme nouvel arbre ».
+              ⚠ Très peu de personnes en commun avec l’arbre ouvert : ce fichier semble être <b>un autre arbre</b>. Pour le garder à part, utilisez
+              plutôt « Ajouter comme nouvel arbre ».
             </p>
           )}
           <table className="table">

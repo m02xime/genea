@@ -4,7 +4,7 @@ import type { Crop, Database, Media } from '../gedcom/model'
 import type { GNode } from '../gedcom/parse'
 import { useEditor } from '../editor'
 import { baseName, canOpen, displayUrl, formOf, isImage, isPdf, mediaPath, releaseUrl, servedType, storeMedia, useMediaUrl } from '../media'
-import { Field, Modal } from './forms'
+import { Field, Modal, openOnKey } from './forms'
 
 const titleOf = (m: Media) => m.title || baseName(m.file)
 
@@ -459,6 +459,7 @@ export function MediaDialog({ owner, media, initialFiles, defaultType, onClose }
             onClick={() => input.current?.click()}
             role="button"
             tabIndex={0}
+            onKeyDown={openOnKey}
           >
             {files.length ? (
               <span>
@@ -614,6 +615,7 @@ export function EventMediaEditor({ value, onChange, defaultType }: { value: Medi
         onClick={() => input.current?.click()}
         role="button"
         tabIndex={0}
+        onKeyDown={openOnKey}
       >
         📎 Glissez le scan de l’acte, une photo ou un PDF, ou <u>cliquez pour choisir</u>
         <input ref={input} type="file" multiple accept="image/*,application/pdf" hidden onChange={(e) => add(e.target.files)} />

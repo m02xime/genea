@@ -10,6 +10,7 @@ import type { GNode } from '../gedcom/parse'
 import { useEditor } from '../editor'
 import { go } from '../router'
 import { useDb } from './common'
+import { askConfirm } from './dialogs'
 import { applyDrafts, defaultDocType, draftsFrom, EventMediaEditor, storeDrafts, type MediaDraft } from './MediaUI'
 import { CitationsEditor, DateField, Field, Modal, NEW_SOURCE, PersonPicker, PlaceField } from './forms'
 
@@ -277,6 +278,7 @@ export function AddPersonDialog({ person, relation, familyId, onClose }: AddPers
   const editor = useEditor()
   const [mode, setMode] = useState<'new' | 'existing'>('new')
   const [picked, setPicked] = useState<Person>()
+  const [error, setError] = useState<string>()
 
   // Valeurs proposées par défaut selon le lien
   const fam = familyId ? db.families.get(familyId) : undefined
@@ -293,8 +295,8 @@ export function AddPersonDialog({ person, relation, familyId, onClose }: AddPers
   const exclude = person ? [person.id] : []
 
   const save = () => {
-    if (mode === 'existing' && !picked) return
-    if (mode === 'new' && !form.given.trim() && !form.surname.trim()) return
+    if (mode === 'existing' && !picked) return setError('Choisissez une personne dans la liste.')
+    if (mode === 'new' && !form.given.trim() && !form.surname.trim()) return setError('Indiquez au moins un prénom ou un nom.')
     const who = mode === 'existing' ? fullName(picked!) : `${form.given} ${form.surname}`.trim()
     const newId = editor.apply(relation === 'none' ? `${who} créé(e)` : `${who} ajouté(e)`, (d) => {
       const id =
@@ -362,16 +364,26 @@ export function AddPersonDialog({ person, relation, familyId, onClose }: AddPers
           </div>
         </>
       )}
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
     </Modal>
   )
 }
 
 // ——— Suppression d'une personne ———
 
-export function confirmDeletePerson(editor: ReturnType<typeof useEditor>, p: Person) {
-  if (!window.confirm(`Supprimer ${fullName(p)} de l’arbre ?\nSes liens familiaux seront retirés. (Ctrl+Z pour annuler)`)) return
-  editor.apply(`${fullName(p)} supprimé(e)`, (db) => deletePerson(db, p.id))
-  go('accueil')
+/** @param next personne à afficher ensuite (un proche), sinon l'accueil */
+export async function confirmDeletePerson(editor: ReturnType<typeof useEditor>, p: Person, next?: string) {
+  const text = 'La personne et ses liens familiaux seront retirés de l’arbre. Vous pourrez annuler juste après.'
+  if (!(await askConfirm(`Supprimer ${fullName(p)} ?`, { text, confirm: 'Supprimer', danger: true }))) return
+  const done = editor.apply(`${fullName(p)} supprimé(e)`, (db) => {
+    deletePerson(db, p.id)
+    return true
+  })
+  if (done) go(next ? 'fiche' : 'accueil', next)
 }
 
 // ——— Source (fiche de la source elle-même) ———

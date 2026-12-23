@@ -234,7 +234,7 @@ export function MapView({ focus }: { focus?: string }) {
               className={l === lineage ? 'on' : ''}
               onClick={() => setLineage(l)}
               disabled={l !== 'all' && !sosa1}
-              title={l === 'all' || !sosa1 ? detail : `${detail} (Sosa 1 : ${fullName(sosa1)}, première personne du fichier)`}
+              title={l === 'all' || !sosa1 ? detail : `${detail} (Sosa 1 : ${fullName(sosa1)})`}
             >
               {label}
             </button>

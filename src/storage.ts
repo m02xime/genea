@@ -47,9 +47,13 @@ function open(): Promise<IDBDatabase> {
 async function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open()
   return new Promise((resolve, reject) => {
-    const req = fn(db.transaction(store, mode).objectStore(store))
-    req.onsuccess = () => resolve(req.result)
+    const t = db.transaction(store, mode)
+    const req = fn(t.objectStore(store))
+    // Écriture : terminée seulement quand la transaction est validée (un disque plein n'échoue qu'à ce moment-là)
+    if (mode === 'readonly') req.onsuccess = () => resolve(req.result)
+    else t.oncomplete = () => resolve(req.result)
     req.onerror = () => reject(req.error)
+    t.onabort = () => reject(t.error ?? req.error)
   })
 }
 
@@ -80,7 +84,7 @@ export async function renameLocalTree(id: string, name: string) {
 export async function deleteLocalTree(id: string) {
   await tx(TREES, 'readwrite', (s) => s.delete(id))
   await clearMedia(id)
-  for (const k of ['last', 'dirty', 'cloud']) setPref(`${k}:${id}`, null)
+  for (const k of ['last', 'dirty', 'cloud', 'recent', 'saved', 'fav', 'favAt', 'checksOk']) setPref(`${k}:${id}`, null)
 }
 
 // ——— Médias : clé « <id arbre>::<chemin GEDCOM> » ———

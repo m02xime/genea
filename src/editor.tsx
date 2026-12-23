@@ -60,13 +60,32 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
   const [dirty, setDirty] = useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
   const saveTimer = useRef<number>()
+  /** modification pas encore écrite dans le navigateur, avec l'arbre auquel elle appartient */
+  const unsaved = useRef<{ id: string; db: Database } | null>(null)
   const toastId = useRef(0)
 
   const toast = useCallback((text: string, opts: { error?: boolean; undoable?: boolean } = {}) => {
     const id = ++toastId.current
     setToasts((t) => [...t.slice(-2), { id, text, ...opts }])
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), opts.error ? 6000 : 4500)
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), opts.error ? 9000 : opts.undoable ? 7000 : 4500)
   }, [])
+
+  /** Écrit tout de suite la modification en attente (fermeture de l'onglet, changement d'arbre). */
+  const flush = useCallback(async () => {
+    window.clearTimeout(saveTimer.current)
+    const p = unsaved.current
+    unsaved.current = null
+    if (!p) return
+    try {
+      await saveTreeText(p.id, serializeAll(p.db.roots), p.db.persons.size)
+      // Prévient les autres onglets ouverts sur cet arbre
+      setPref(`saved:${p.id}`, String(Date.now()))
+    } catch (e) {
+      // Toujours en attente : elle repartira avec la prochaine modification
+      unsaved.current ??= p
+      toast(`Modification non enregistrée sur cet appareil (${e instanceof DOMException && e.name === 'QuotaExceededError' ? 'espace de stockage plein' : 'erreur de stockage'}) : exportez votre arbre pour ne rien perdre.`, { error: true })
+    }
+  }, [toast])
 
   const persist = useCallback(
     (next: Database) => {
@@ -74,12 +93,24 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
       const id = treeRef.current
       if (!id) return
       window.clearTimeout(saveTimer.current)
-      saveTimer.current = window.setTimeout(() => saveTreeText(id, serializeAll(next.roots), next.persons.size), 400)
+      unsaved.current = { id, db: next }
+      saveTimer.current = window.setTimeout(flush, 400)
       setDirty(true)
       setPref(`dirty:${id}`, '1')
     },
-    [],
+    [flush],
   )
+
+  // Onglet fermé ou mis en arrière-plan juste après une modification : elle est écrite sans attendre
+  useEffect(() => {
+    const on = () => document.visibilityState === 'hidden' && flush()
+    document.addEventListener('visibilitychange', on)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      document.removeEventListener('visibilitychange', on)
+      window.removeEventListener('pagehide', flush)
+    }
+  }, [flush])
 
   const commit = useCallback(
     (next: Database) => {
@@ -184,13 +215,14 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
 
   /** À appeler quand un autre arbre est ouvert : historique vidé, indicateur « non exporté » de cet arbre. */
   const reset = useCallback((isDirty = false) => {
+    // Contenu remplacé par une version plus récente : l'écriture en attente n'a plus lieu d'être
+    window.clearTimeout(saveTimer.current)
+    unsaved.current = null
     undoStack.current = []
     redoStack.current = []
     setDirty(isDirty)
     setVersion((v) => v + 1)
   }, [])
-
-  useEffect(() => () => window.clearTimeout(saveTimer.current), [])
 
   const editor: Editor = {
     apply,
@@ -203,6 +235,6 @@ export function useEditorState(db: Database | null, setDb: (db: Database) => voi
     exportFile,
     toast,
   }
-  return { editor, toasts, dismiss: (id: number) => setToasts((t) => t.filter((x) => x.id !== id)), reset }
+  return { editor, toasts, dismiss: (id: number) => setToasts((t) => t.filter((x) => x.id !== id)), reset, flush, hasUnsaved: () => unsaved.current !== null }
 }
 

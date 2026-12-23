@@ -70,7 +70,7 @@ export function ThemeDialog({
   const dark = isDarkMode(draft.mode)
 
   return (
-    <Modal title="Apparence" onClose={cancel} onSubmit={() => onSave(draft)} submitLabel="Appliquer" wide>
+    <Modal title="Apparence" onClose={cancel} onSubmit={() => onSave(draft)} submitLabel="Appliquer" wide guard={false}>
       <section className="appearance">
         <h3>Mode</h3>
         <div className="seg">

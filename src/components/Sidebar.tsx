@@ -4,11 +4,12 @@ import { fullName, lifespan } from '../gedcom/model'
 import { go, href } from '../router'
 import { searchPersons } from '../search'
 import { SexDot, useDb } from './common'
+import { Icon } from './Icon'
 
 const ROW = 46
 
 /** Liste de tous les individus, filtrable, virtualisée (fluide même avec des dizaines de milliers de personnes). */
-export function Sidebar({ currentId, view }: { currentId?: string; view: string }) {
+export function Sidebar({ currentId, view, open, onClose }: { currentId?: string; view: string; open: boolean; onClose: () => void }) {
   const db = useDb()
   const [q, setQ] = useState('')
   const [cursor, setCursor] = useState(0)
@@ -25,7 +26,11 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
   }, [db, q, fav])
   const target = view === 'arbre' || view === 'descendance' ? view : 'fiche'
 
-  useEffect(() => setCursor(0), [q])
+  useEffect(() => {
+    setCursor(0)
+    // Nouveau filtre : les meilleurs résultats sont en haut
+    if (q && box.current) box.current.scrollTop = 0
+  }, [q])
 
   useEffect(() => {
     const el = box.current
@@ -38,12 +43,12 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
   // Garder la personne affichée visible dans la liste
   useEffect(() => {
     const el = box.current
-    if (!el || !currentId) return
+    if (!el || !currentId || q) return
     const i = results.findIndex((p) => p.id === currentId)
     if (i < 0) return
     const top = i * ROW
     if (top < el.scrollTop || top + ROW > el.scrollTop + el.clientHeight) el.scrollTop = top - el.clientHeight / 2
-  }, [currentId, results])
+  }, [currentId, results, q, open])
 
   const moveCursor = (i: number) => {
     const n = Math.max(0, Math.min(results.length - 1, i))
@@ -59,8 +64,13 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
   const last = Math.min(results.length, Math.ceil((scroll + height) / ROW) + 5)
 
   return (
-    <aside className="sidebar">
+    <>
+    {open && <div className="sidebar-backdrop" onClick={onClose} />}
+    <aside className={`sidebar ${open ? 'open' : ''}`} aria-label="Liste des personnes">
       <div className="sidebar-search">
+        <button className="iconbtn sidebar-close" onClick={onClose} aria-label="Fermer la liste">
+          <Icon name="close" />
+        </button>
         <input
           id="sidebar-filter"
           type="search"
@@ -70,8 +80,8 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); moveCursor(cursor + 1) }
             else if (e.key === 'ArrowUp') { e.preventDefault(); moveCursor(cursor - 1) }
-            else if (e.key === 'Enter' && results[cursor]) go(target, results[cursor].id)
-            else if (e.key === 'Escape') { setQ(''); (e.target as HTMLInputElement).blur() }
+            else if (e.key === 'Enter' && results[cursor]) { go(target, results[cursor].id); onClose() }
+            else if (e.key === 'Escape') { setQ(''); (e.target as HTMLInputElement).blur(); onClose() }
           }}
         />
         <div className="sidebar-count">
@@ -80,6 +90,7 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
         </div>
       </div>
       <div className="sidebar-list" ref={box} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
+        {!results.length && <div className="palette-empty">Personne ne correspond à « {q} ».</div>}
         <div style={{ height: results.length * ROW, position: 'relative' }}>
           {results.slice(first, last).map((p, k) => {
             const i = first + k
@@ -89,6 +100,8 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
                 href={href(target, p.id)}
                 className={`row ${p.id === currentId ? 'active' : ''} ${i === cursor && q ? 'cursor' : ''} ${i < favCount ? 'fav' : ''} ${i === favCount - 1 ? 'fav-last' : ''}`}
                 style={{ top: i * ROW, height: ROW }}
+                aria-current={p.id === currentId ? 'page' : undefined}
+                onClick={onClose}
               >
                 <SexDot sex={p.sex} />
                 <span className="row-text">
@@ -104,5 +117,6 @@ export function Sidebar({ currentId, view }: { currentId?: string; view: string 
         </div>
       </div>
     </aside>
+    </>
   )
 }

@@ -1,11 +1,22 @@
 import { useMemo } from 'react'
 import { occupationIndex, occupationKey } from '../gedcom/occupations'
-import { ageAt, splitPlace } from '../gedcom/model'
+import { ageAt, splitPlace, unionsOf, type GEvent, type Person } from '../gedcom/model'
+import { checkTree, researchLeads } from '../gedcom/checks'
+import { sosaRoot } from '../gedcom/sosa'
 import { href } from '../router'
-import { PersonChip, useDb } from './common'
+import { readIgnored } from './Checks'
+import { PersonChip, PersonLink, useDb } from './common'
+
+interface Props {
+  fileName: string
+  encoding: string
+  homeId?: string
+  treeId?: string
+  onReimport: () => void
+}
 
 /** Page d'accueil : vue d'ensemble et statistiques de l'arbre. */
-export function Dashboard({ fileName, encoding, homeId, onReimport }: { fileName: string; encoding: string; homeId?: string; onReimport: () => void }) {
+export function Dashboard({ fileName, encoding, homeId, treeId, onReimport }: Props) {
   const db = useDb()
 
   const s = useMemo(() => {
@@ -16,7 +27,12 @@ export function Dashboard({ fileName, encoding, homeId, onReimport }: { fileName
     const ages = persons.map((p) => (p.death?.tag === 'DEAT' ? ageAt(p, p.death.date) : undefined)).filter((a): a is number => a !== undefined)
 
     const centuries = new Map<number, number>()
-    for (const p of persons) if (p.birthYear) centuries.set(Math.floor(p.birthYear / 100) + 1, (centuries.get(Math.floor(p.birthYear / 100) + 1) ?? 0) + 1)
+    for (const p of persons) {
+      if (!p.birthYear) continue
+      // 1900 appartient au 19ᵉ siècle, 1901 au 20ᵉ
+      const c = Math.ceil(p.birthYear / 100)
+      centuries.set(c, (centuries.get(c) ?? 0) + 1)
+    }
 
     const topNames = [...db.surnames.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 12)
     const topPlaces = [...db.places.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 12)
@@ -40,6 +56,27 @@ export function Dashboard({ fileName, encoding, homeId, onReimport }: { fileName
   }, [db])
 
   const home = homeId ? db.persons.get(homeId) : undefined
+  const root = sosaRoot(db)
+  const checks = useMemo(() => {
+    const ignored = readIgnored(treeId)
+    return { issues: checkTree(db).filter((i) => !ignored.has(i.key)).length, leads: researchLeads(db).length }
+  }, [db, treeId])
+  // Naissances, mariages et décès dont c'est bientôt l'anniversaire (jour connu, d'ici la fin du mois)
+  const today = new Date()
+  const anniversaries = useMemo(() => {
+    const seen = new Set<GEvent>()
+    const out: { p: Person; e: GEvent; day: number; years: number }[] = []
+    for (const p of db.persons.values()) {
+      for (const e of [...p.events, ...unionsOf(db, p).flatMap((u) => u.family.events)]) {
+        const d = e.date
+        if (!['BIRT', 'MARR', 'DEAT'].includes(e.tag) || !d?.year || d.approx || seen.has(e)) continue
+        seen.add(e)
+        const month = Math.floor((d.sort % 10000) / 100), day = d.sort % 100
+        if (month === today.getMonth() + 1 && day >= today.getDate()) out.push({ p, e, day, years: today.getFullYear() - d.year })
+      }
+    }
+    return out.filter((x) => x.years > 0).sort((a, b) => a.day - b.day || b.years - a.years).slice(0, 6)
+  }, [db]) // eslint-disable-line react-hooks/exhaustive-deps
   const maxCentury = Math.max(1, ...s.centuries.map(([, n]) => n))
   const maxName = s.topNames[0]?.[1].length ?? 1
   const maxPlace = s.topPlaces[0]?.[1].length ?? 1
@@ -78,7 +115,13 @@ export function Dashboard({ fileName, encoding, homeId, onReimport }: { fileName
                 <PersonChip p={home} />
               </>
             )}
-            {s.oldest && (
+            {root && root !== home && (
+              <>
+                <h3>Sosa 1 de l’arbre</h3>
+                <PersonChip p={root} />
+              </>
+            )}
+            {s.oldest && s.oldest !== home && (
               <>
                 <h3>Ancêtre le plus ancien</h3>
                 <PersonChip p={s.oldest} />
@@ -89,6 +132,38 @@ export function Dashboard({ fileName, encoding, homeId, onReimport }: { fileName
             </p>
           </section>
         )}
+
+        <section className="card">
+          <h2>Faire avancer l’arbre</h2>
+          <div className="dash-links">
+            <a href={href('verifier')}>
+              <b>{checks.issues.toLocaleString('fr-FR')}</b> incohérence{checks.issues > 1 ? 's' : ''} à vérifier
+            </a>
+            <a href={href('verifier', 'pistes')}>
+              <b>{checks.leads.toLocaleString('fr-FR')}</b> ascendant{checks.leads > 1 ? 's' : ''} à compléter
+            </a>
+            <a href={href('parente')}>Trouver le lien de parenté entre deux personnes</a>
+          </div>
+          {anniversaries.length > 0 && (
+            <>
+              <h3>Anniversaires d’ici la fin du mois</h3>
+              <ul className="dash-days">
+                {anniversaries.map(({ p, e, day, years }, i) => (
+                  <li key={i}>
+                    <span className="dash-day">{day === today.getDate() ? 'auj.' : `le ${day}`}</span>
+                    <span>
+                      {e.label} de <PersonLink p={p} />
+                      <span className="muted small">
+                        {' '}
+                        · il y a {years} an{years > 1 ? 's' : ''}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
 
         <section className="card">
           <h2>Répartition</h2>

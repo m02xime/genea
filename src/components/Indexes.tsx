@@ -4,10 +4,15 @@ import { deleteSource } from '../gedcom/edit'
 import { useEditor } from '../editor'
 import { go, href } from '../router'
 import { Empty, EventLine, PersonChip, SexDot, useDb } from './common'
+import { askConfirm } from './dialogs'
 import { SourceDialog } from './EditDialogs'
+import { Icon } from './Icon'
 import { MediaDialog, MediaThumb, MediaViewer } from './MediaUI'
 
 type Sort = 'alpha' | 'count'
+
+/** Sur un écran tactile, placer le curseur dans le filtre ouvrirait le clavier à chaque page. */
+const autoFocus = window.matchMedia('(hover: hover)').matches
 
 function SortToggle({ sort, setSort }: { sort: Sort; setSort: (s: Sort) => void }) {
   return (
@@ -52,6 +57,7 @@ export function Surnames({ name }: { name?: string }) {
           {persons.length} porteur{persons.length > 1 ? 's' : ''}
           {years.length > 0 && ` · de ${Math.min(...years)} à ${Math.max(...years)}`}
         </p>
+        {!persons.length && <Empty>Personne ne porte ce nom dans l’arbre.</Empty>}
         <div className="chips grid">
           {persons.map((p) => (
             <PersonChip key={p.id} p={p} />
@@ -67,7 +73,7 @@ export function Surnames({ name }: { name?: string }) {
     <div className="index-page">
       <div className="toolbar">
         <h1>Patronymes ({db.surnames.size.toLocaleString('fr-FR')})</h1>
-        <input type="search" placeholder="Filtrer les noms…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <input type="search" placeholder="Filtrer les noms…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus={autoFocus} />
         <SortToggle sort={sort} setSort={setSort} />
       </div>
       {sort === 'alpha' && (
@@ -110,7 +116,9 @@ export function Places({ place }: { place?: string }) {
   }, [db, q, sort])
 
   if (place !== undefined) {
-    const refs = [...(db.places.get(place) ?? [])].sort((a, b) => (a.event.date?.sort || 9e9) - (b.event.date?.sort || 9e9))
+    // Lieu écrit comme dans le fichier (avec code postal, virgule finale) : on retrouve son entrée d'index
+    const key = db.places.has(place) ? place : splitPlace(place).full
+    const refs = [...(db.places.get(key) ?? [])].sort((a, b) => (a.event.date?.sort || 9e9) - (b.event.date?.sort || 9e9))
     return (
       <div className="index-page">
         <div className="toolbar">
@@ -120,12 +128,13 @@ export function Places({ place }: { place?: string }) {
             </a>{' '}
             › {splitPlace(place).name}
           </h1>
-          <a className="btn" href={href('carte', place)}>
+          <a className="btn" href={href('carte', key)}>
             🗺 Voir sur la carte
           </a>
         </div>
-        <p className="muted">{place}</p>
-        <table className="table">
+        <p className="muted">{key}</p>
+        {!refs.length && <Empty>Aucun événement à cet endroit dans l’arbre.</Empty>}
+        <table className="table" hidden={!refs.length}>
           <thead>
             <tr>
               <th>Date</th>
@@ -159,7 +168,7 @@ export function Places({ place }: { place?: string }) {
     <div className="index-page">
       <div className="toolbar">
         <h1>Lieux ({db.places.size.toLocaleString('fr-FR')})</h1>
-        <input type="search" placeholder="Filtrer les lieux…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <input type="search" placeholder="Filtrer les lieux…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus={autoFocus} />
         <SortToggle sort={sort} setSort={setSort} />
         <a className="btn" href={href('carte')}>
           🗺 Carte
@@ -209,18 +218,19 @@ export function Sources({ id }: { id?: string }) {
             › {s.title}
           </h1>
           <button className="btn" onClick={() => setEditing('edit')}>
-            ✎ Modifier
+            <Icon name="edit" size={16} /> Modifier
           </button>
           <button
             className="btn"
-            onClick={() => {
+            onClick={async () => {
               const n = owners.length
-              if (!window.confirm(`Supprimer cette source${n ? ` et ses ${n} citation${n > 1 ? 's' : ''}` : ''} ?`)) return
+              const text = n ? `Elle est citée par ${n} fiche${n > 1 ? 's' : ''} : ces citations seront retirées aussi.` : undefined
+              if (!(await askConfirm(`Supprimer « ${s.title} » ?`, { text, confirm: 'Supprimer', danger: true }))) return
               editor.apply('Source supprimée', (d) => deleteSource(d, id))
               go('sources')
             }}
           >
-            🗑 Supprimer
+            <Icon name="trash" size={16} /> Supprimer
           </button>
         </div>
         {editing === 'edit' && <SourceDialog source={s} onClose={() => setEditing(null)} />}
@@ -323,7 +333,7 @@ export function Sources({ id }: { id?: string }) {
     <div className="index-page">
       <div className="toolbar">
         <h1>Sources ({db.sources.size})</h1>
-        <input type="search" placeholder="Filtrer les sources…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <input type="search" placeholder="Filtrer les sources…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus={autoFocus} />
         <button className="btn primary" onClick={() => setEditing('new')}>
           + Nouvelle source
         </button>
