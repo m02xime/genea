@@ -14,3 +14,7 @@ createRoot(document.getElementById('root')!).render(
     </ErrorBoundary>
   </StrictMode>,
 )
+
+// Application gardée sur l'appareil, pour l'ouvrir sans réseau (voir vite.config.ts)
+if (import.meta.env.PROD && 'serviceWorker' in navigator)
+  window.addEventListener('load', () => void navigator.serviceWorker.register('./sw.js').catch(() => undefined))

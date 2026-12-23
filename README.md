@@ -38,10 +38,17 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
   « ↑ Parent » / « ↓ Une génération en avant » qui redescend par le chemin emprunté, touches `↑` `↓` ;
   le Sosa 1 se choisit sur la fiche (« Définir comme Sosa 1 », enregistré dans l'en-tête sous `_ROOT`) ;
   à défaut, balise `_ROOT` ou `_SOSA 1` du fichier, sinon première personne du fichier : « ⤓ Sosa 1 » ou `Début` pour y revenir, et numéro Sosa
-  de la personne centrale par rapport à elle) et descendance dépliable, avec numéros d'Aboville.
+  de la personne centrale par rapport à elle).
 - L'ascendance se présente aussi en **roue** (jusqu'à 10 générations sur le même plan, pères à gauche, mères à droite, une couleur par grand-parent)
   et en **liste** par numéro Sosa, faite pour être imprimée.
 - Index des patronymes, des lieux et des sources (fiche de source avec auteur, dépôt d'archives, cote et documents joints) ; tableau de bord.
+- **Vue famille** : ancêtres proches, fratrie, conjoints, enfants et petits-enfants sur un même plan, de haut en bas (de 0 à 4 générations de chaque côté).
+- **Descendance** sur un plan (même canevas que l'ascendance) ou en liste dépliable, avec numéros d'Aboville.
+- **Frise des vies** : une barre par personne devant les grands événements ; un clic montre qui elle a pu connaître et ce qu'elle a traversé.
+  Les dates imprécises ou inconnues sont encadrées d'après la famille et dessinées en pâle.
+- **Album** : toutes les photos et tous les actes de l'arbre, filtrés par type, époque ou personne.
+- **Livre de famille** : couverture, préface, arbre, notices des ancêtres, photos et index, à imprimer ou à enregistrer en PDF depuis le navigateur.
+- **Hors connexion** : après une première visite, l'application s'ouvre sans réseau (`sw.js`, écrit à la compilation par `vite.config.ts`).
 - **Statistiques** par thème (âges, familles, noms, lieux, calendrier, recherche), filtrées par lignée, sexe et siècle, avec comparaison
   de deux sélections. L'effectif est toujours affiché, et un clic sur une barre montre les personnes comptées.
 - **Lien de parenté** entre deux personnes : nom du lien (cousin germain, grand-oncle…), ancêtres communs, chemin de chaque côté,
@@ -87,7 +94,7 @@ Un fichier d'exemple fictif est fourni dans `public/exemple.ged` (bouton « Essa
 | --- | --- |
 | `/` ou `Ctrl+K` | Recherche rapide (`Alt+↵` ouvre l'arbre) |
 | `L` | Filtrer la liste de gauche (`↑` `↓` `↵`) |
-| `F` / `A` / `D` | Fiche / Ascendance / Descendance |
+| `F` / `V` / `A` / `D` | Fiche / Famille / Ascendance / Descendance |
 | `P` / `M` | Aller au père / à la mère |
 | `H` | Accueil |
 | `E` | Modifier l'identité (fiche) |

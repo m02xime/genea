@@ -1,7 +1,9 @@
-import { useState } from 'react'
-import { unionsOf, type Person } from '../gedcom/model'
+import { useState, type ReactNode } from 'react'
+import { de, unionsOf, type Person } from '../gedcom/model'
 import { href } from '../router'
+import { getPref, setPref } from '../storage'
 import { Empty, EventLine, PersonChip, useDb } from './common'
+import { DescentPlan } from './RelativeTrees'
 
 function countDescendants(db: ReturnType<typeof useDb>, p: Person, seen = new Set<string>()): number {
   let n = 0
@@ -58,7 +60,27 @@ function Node({ p, depth, openDepth, path, number = '' }: { p: Person; depth: nu
   )
 }
 
+/** Descendance d'une personne, sur un plan ou en liste dépliable. */
 export function Descendants({ id }: { id: string }) {
+  const [list, setList] = useState(() => getPref('descMode') === 'liste')
+  const choose = (v: boolean) => {
+    setList(v)
+    setPref('descMode', v ? 'liste' : null)
+  }
+  const modes = (
+    <div className="seg" role="group" aria-label="Présentation">
+      <button className={list ? '' : 'on'} aria-pressed={!list} onClick={() => choose(false)}>
+        Arbre
+      </button>
+      <button className={list ? 'on' : ''} aria-pressed={list} onClick={() => choose(true)}>
+        Liste
+      </button>
+    </div>
+  )
+  return list ? <DescentList key={id} id={id} modes={modes} /> : <DescentPlan key={id} id={id} modes={modes} />
+}
+
+function DescentList({ id, modes }: { id: string; modes: ReactNode }) {
   const db = useDb()
   const [openDepth, setOpenDepth] = useState(2)
   const [key, setKey] = useState(0)
@@ -75,8 +97,9 @@ export function Descendants({ id }: { id: string }) {
     <div className="desc-page">
       <div className="toolbar">
         <h1>
-          Descendance de {root.given} <span className="surname">{root.surname}</span>
+          Descendance {de(root.given)} <span className="surname">{root.surname}</span>
         </h1>
+        {modes}
         <div className="seg">
           <button onClick={() => expand(1)}>Replier</button>
           <button onClick={() => expand(3)}>3 gén.</button>

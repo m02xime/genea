@@ -127,6 +127,8 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
   )
   const located = useMemo(() => points.filter((p) => p.coords), [points])
   const busy = progress !== null
+  /** au moins un lieu a une position : sans cela, les filtres de la carte ne servent à rien */
+  const anyPlaced = useMemo(() => [...db.places.keys()].some((k) => db.placeCoords.has(k) || cache[k]), [db, cache])
   // Lieux jamais cherchés (tous types d'événements confondus, pour ne pas relancer à chaque filtre)
   const toSearch = useMemo(
     () => [...db.places.entries()].filter(([k]) => !db.placeCoords.has(k) && !(k in cache)).map(([key, refs]) => ({ key, raw: refs[0].event.place! })),
@@ -272,21 +274,6 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
             </button>
           </div>
         )}
-        {!routes && (
-          <>
-        <div className="seg">
-          {KINDS.map(([k, label]) => (
-            <button key={k} className={k === kind ? 'on' : ''} onClick={() => setKind(k)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <LineageSeg value={lineage} onChange={setLineage} label="Personnes dont les lieux sont affichés" />
-        <button className="btn" onClick={fitAll} disabled={!located.length} title="Ajuster le zoom pour voir tous les lieux affichés sur la carte">
-          ⤢ Recadrer
-        </button>
-          </>
-        )}
         <a className="btn" href={href('lieux')}>
           Liste des lieux
         </a>
@@ -318,6 +305,22 @@ export function MapView({ focus, personId }: { focus?: string; personId?: string
             </button>
           </div>
         )
+      )}
+
+      {!routes && anyPlaced && (
+        <div className="filters">
+          <div className="seg">
+            {KINDS.map(([k, label]) => (
+              <button key={k} className={k === kind ? 'on' : ''} onClick={() => setKind(k)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <LineageSeg value={lineage} onChange={setLineage} label="Personnes dont les lieux sont affichés" />
+          <button className="btn" onClick={fitAll} disabled={!located.length} title="Ajuster le zoom pour voir tous les lieux affichés sur la carte">
+            ⤢ Recadrer
+          </button>
+        </div>
       )}
 
       {placing && (
