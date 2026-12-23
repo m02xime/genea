@@ -281,13 +281,13 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
           {spouse ? 'Belle-famille de' : 'Ascendance de'} {root.given} <span className="surname">{root.surname}</span>
         </h1>
         {sosa1 && (atSosa1 || rootSosa !== undefined) && (
-          <span className="muted small" title={atSosa1 ? 'La numérotation Sosa part de cette personne' : `Numéro Sosa de ${fullName(root)} dans l’ascendance de ${fullName(sosa1)}`}>
+          <span className="muted small not-phone" title={atSosa1 ? 'La numérotation Sosa part de cette personne' : `Numéro Sosa de ${fullName(root)} dans l’ascendance de ${fullName(sosa1)}`}>
             Sosa <span className="sosa">{atSosa1 ? '1' : rootSosa!.toLocaleString('fr-FR')}</span>
             {atSosa1 ? ' · racine de l’arbre' : ` de ${short(sosa1)}`}
           </span>
         )}
         {modes}
-        <div className="seg">
+        <div className="seg ped-moves">
           <button onClick={() => parentCell && recenter(parentCell)} disabled={!parentCell} title="Centrer l’arbre sur le parent (↑)">↑ Parent</button>
           <button
             onClick={goForward}
@@ -301,7 +301,7 @@ function PedigreeTree({ id, modes }: { id: string; modes: ReactNode }) {
           </button>
         </div>
         <GenSelect value={gens} most={most} onChange={setGens} />
-        <button className="btn export-only" onClick={() => window.print()}>Imprimer</button>
+        <button className="btn export-only not-phone" onClick={() => window.print()}>Imprimer</button>
       </div>
       {views.length > 1 && (
         <div className="ped-views" role="radiogroup" aria-label="Famille affichée dans l’arbre">
