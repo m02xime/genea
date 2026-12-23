@@ -8,6 +8,8 @@ import type { Box } from '../gedcom/ascent'
 export interface CanvasHandle {
   /** Amène une case au milieu (ou à sa place d'origine : sans argument, le point de départ). */
   center: (box?: Box) => void
+  /** Montre tout le dessin. */
+  fit: () => void
 }
 interface Props {
   /** change quand le dessin change de sujet ; la position est retenue par sujet */
@@ -179,7 +181,7 @@ export const TreeCanvas = forwardRef<CanvasHandle, Props>(function TreeCanvas(pr
     }
     return { fit, center, zoomAt, zoomBy, pan, show, measure, open, settle, print, stop, release, scaleNow: () => view.k, screenOf: () => size }
   })
-  useImperativeHandle(handle, () => ({ center: (box) => tools.center(box) }), [tools])
+  useImperativeHandle(handle, () => ({ center: (box) => tools.center(box), fit: () => tools.fit() }), [tools])
 
   // La zone occupe tout le bas de la fenêtre : la page elle-même n'a pas à défiler
   useLayoutEffect(() => {

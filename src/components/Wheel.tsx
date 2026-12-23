@@ -1,7 +1,7 @@
 // Roue d'ascendance : la personne au centre, une couronne par génération, les pères à gauche et les mères à droite.
 // Et la même ascendance en liste, par numéro Sosa.
 
-import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { useEditor } from '../editor'
 import { ancestorLabel, branchOf, depthOf, generationOf, type Box } from '../gedcom/ascent'
 import { fullName, lifespan, parentsOf, unionsOf, type Database, type Person } from '../gedcom/model'
@@ -11,13 +11,16 @@ import { getPref, setPref } from '../storage'
 import { AncestorPanel, BranchLegend, GenSelect } from './AncestorPanel'
 import { Empty, EventLine, PersonLink, useDb } from './common'
 import { AddPersonDialog } from './EditDialogs'
-import { TreeCanvas } from './TreeCanvas'
+import { TreeCanvas, type CanvasHandle } from './TreeCanvas'
 
 /** Rayon du disque central, puis épaisseur des couronnes : larges au bord, où les noms suivent le rayon. */
 const CENTER = 78
 const outerOf = (gen: number) => CENTER + 88 * Math.min(gen, 4) + 132 * Math.max(0, gen - 4)
-/** Au-delà de dix générations, une case est trop fine pour un nom. */
-const MOST = 10
+/**
+ * Jusqu'à dix générations, chaque case a la moitié de la largeur de la précédente. Au-delà elle serait
+ * invisible : la largeur est alors répartie selon les ancêtres connus.
+ */
+const REGULAR = 10
 
 const round = (v: number) => Math.round(v * 100) / 100
 const pointAt = (deg: number, r: number) => {
@@ -43,18 +46,16 @@ interface Sector {
   box: Box
 }
 
-function sectorOf(sosa: bigint, p: Person, missing: boolean): Sector {
+function sectorOf(sosa: bigint, p: Person, missing: boolean, from: number, to: number): Sector {
   const gen = generationOf(sosa)
-  const span = 360 / 2 ** gen
-  // Le père commence en bas et occupe la moitié gauche
-  const from = 180 + (Number(sosa) - 2 ** gen) * span, to = from + span
+  const large = to - from > 180 ? 1 : 0
   const r1 = outerOf(gen - 1), r2 = outerOf(gen)
   const angles = [from, to, ...[270, 360, 450].filter((a) => a > from && a < to)]
   const points = angles.flatMap((a) => [pointAt(a, r1), pointAt(a, r2)])
   const x = Math.min(...points.map((q) => q.x)), y = Math.min(...points.map((q) => q.y))
   return {
     sosa, gen, p, missing, from, to, r1, r2,
-    d: `M${point(from, r1)} L${point(from, r2)} A${r2} ${r2} 0 0 1 ${point(to, r2)} L${point(to, r1)} A${r1} ${r1} 0 0 0 ${point(from, r1)} Z`,
+    d: `M${point(from, r1)} L${point(from, r2)} A${r2} ${r2} 0 ${large} 1 ${point(to, r2)} L${point(to, r1)} A${r1} ${r1} 0 ${large} 0 ${point(from, r1)} Z`,
     box: { x, y, w: Math.max(...points.map((q) => q.x)) - x, h: Math.max(...points.map((q) => q.y)) - y },
   }
 }
@@ -62,17 +63,59 @@ function sectorOf(sosa: bigint, p: Person, missing: boolean): Sector {
 /** Chaque numéro Sosa a sa place : un ancêtre présent par plusieurs lignées y est plusieurs fois. */
 function sectorsOf(db: Database, root: Person, gens: number): Sector[] {
   const out: Sector[] = []
-  const walk = (p: Person, sosa: bigint, path: Set<string>) => {
+  // Le père commence en bas et occupe la moitié gauche
+  const walk = (p: Person, sosa: bigint, path: Set<string>, from: number, to: number) => {
     if (generationOf(sosa) >= gens - 1) return
     const { father, mother } = parentsOf(db, p)
-    for (const [parent, n] of [[father, sosa * 2n], [mother, sosa * 2n + 1n]] as const) {
+    const mid = (from + to) / 2
+    for (const [parent, n, a, b] of [[father, sosa * 2n, from, mid], [mother, sosa * 2n + 1n, mid, to]] as const) {
       // Filiation en boucle dans le fichier : on s'arrête
       if (parent && path.has(parent.id)) continue
-      out.push(sectorOf(n, parent ?? p, !parent))
-      if (parent) walk(parent, n, new Set(path).add(parent.id))
+      out.push(sectorOf(n, parent ?? p, !parent, a, b))
+      if (parent) walk(parent, n, new Set(path).add(parent.id), a, b)
     }
   }
-  walk(root, 1n, new Set([root.id]))
+  walk(root, 1n, new Set([root.id]), 180, 540)
+  return out
+}
+
+/** Part laissée à un parent inconnu près du centre, où l'on peut encore l'ajouter d'un clic. */
+const GAP = 0.12
+
+/**
+ * Toute l'ascendance : chaque lignée est large selon le nombre de ses derniers ancêtres connus.
+ * Un ancêtre présent par plusieurs lignées a toutes ses places, mais son ascendance n'est dessinée
+ * qu'à la première (son plus petit numéro) : la répéter multiplierait les cases sans fin.
+ */
+function wholeSectors(db: Database, root: Person, numbers: Map<string, bigint>, gens: number): Sector[] {
+  const parents = (p: Person, sosa: bigint) => {
+    if (generationOf(sosa) >= gens - 1 || numbers.get(p.id) !== sosa) return []
+    const { father, mother } = parentsOf(db, p)
+    return father || mother || sosa < 8n ? ([[father, sosa * 2n], [mother, sosa * 2n + 1n]] as const) : []
+  }
+  const ends = new Map<bigint, number>()
+  const count = (p: Person, sosa: bigint): number => {
+    const n = parents(p, sosa).reduce((sum, [q, m]) => sum + (q ? count(q, m) : 0), 0) || 1
+    ends.set(sosa, n)
+    return n
+  }
+  count(root, 1n)
+  const out: Sector[] = []
+  const walk = (p: Person, sosa: bigint, from: number, to: number) => {
+    const both = parents(p, sosa)
+    if (!both.length) return
+    const [f, m] = both.map(([q, n]) => (q ? ends.get(n)! : 0))
+    let share = f + m ? f / (f + m) : 0.5
+    if (generationOf(sosa) < 4) share = Math.min(1 - GAP, Math.max(GAP, share))
+    const mid = from + (to - from) * share
+    both.forEach(([q, n], i) => {
+      const a = i ? mid : from, b = i ? to : mid
+      if (b <= a) return
+      out.push(sectorOf(n, q ?? p, !q, a, b))
+      if (q) walk(q, n, a, b)
+    })
+  }
+  walk(root, 1n, 180, 540)
   return out
 }
 
@@ -119,6 +162,7 @@ function linesOf(p: Person, count: number): Line[] {
 function Label({ s, legible }: { s: Sector; legible: number }) {
   const { gen, from, to, r1, r2 } = s
   const mid = (from + to) / 2, rm = (r1 + r2) / 2
+  const large = to - from > 180 ? 1 : 0
   const length = (r: number) => ((to - from) * Math.PI * r) / 180
   const unknown: Line[] = [{ choices: [s.sosa % 2n ? '+ Mère' : '+ Père'], weight: 400, light: true }]
   if (gen <= 4) {
@@ -137,7 +181,7 @@ function Label({ s, legible }: { s: Sector; legible: number }) {
           const id = `w${s.sosa}-${i}`
           return text && (
             <g key={i}>
-              <path id={id} d={low ? `M${point(to, r)} A${r} ${r} 0 0 0 ${point(from, r)}` : `M${point(from, r)} A${r} ${r} 0 0 1 ${point(to, r)}`} fill="none" />
+              <path id={id} d={low ? `M${point(to, r)} A${r} ${r} 0 ${large} 0 ${point(from, r)}` : `M${point(from, r)} A${r} ${r} 0 ${large} 1 ${point(to, r)}`} fill="none" />
               <text fontSize={size} fontWeight={l.weight} textAnchor="middle" className={l.light ? 'wheel-life' : undefined}>
                 <textPath href={`#${id}`} startOffset="50%">{text}</textPath>
               </text>
@@ -182,15 +226,24 @@ export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
   const [adding, setAdding] = useState<{ child: Person; relation: 'father' | 'mother' } | null>(null)
   const root = db.persons.get(id)
   // Pas de couronnes vides : une seule au-delà du dernier ancêtre connu
-  const { sectors, most, gens } = useMemo(() => {
-    if (!root) return { sectors: [], most: 3, gens: 3 }
-    const most = Math.max(3, Math.min(MOST, depthOf(sosaNumbers(db, root)) + 1))
+  const { sectors, most, gens, whole } = useMemo(() => {
+    if (!root) return { sectors: [], most: 3, gens: 3, whole: false }
+    const numbers = sosaNumbers(db, root)
+    const most = Math.max(3, depthOf(numbers) + 1)
     const gens = Math.min(wanted, most)
-    return { sectors: sectorsOf(db, root, gens), most, gens }
+    const whole = gens > REGULAR
+    return { sectors: whole ? wholeSectors(db, root, numbers, gens) : sectorsOf(db, root, gens), most, gens, whole }
   }, [db, root, wanted])
+  // Autre nombre de générations : la roue change de taille, on la remontre en entier
+  const canvas = useRef<CanvasHandle>(null)
+  const shown = useRef(gens)
+  useEffect(() => {
+    if (shown.current !== gens) canvas.current?.fit()
+    shown.current = gens
+  }, [gens])
   if (!root) return <Empty>Personne introuvable.</Empty>
 
-  const R = outerOf(gens - 1)
+  const R = outerOf(whole ? sectors.reduce((g, s) => Math.max(g, s.gen), 1) : gens - 1)
   const size = 2 * R + 8
   const known = sectors.filter((s) => !s.missing)
   const cell = known.find((s) => s.sosa === chosen)
@@ -214,12 +267,13 @@ export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
             setPref('wheelGens', String(g))
           }}
         />
-        <button className="btn export-only" onClick={() => window.print()}>Imprimer</button>
+        <button className="btn export-only not-phone" onClick={() => window.print()}>Imprimer</button>
       </div>
       <BranchLegend hint="clic : voir la personne · double clic : centrer la roue sur elle">
-        {known.length.toLocaleString('fr-FR')} place{s} connue{s} sur {(2 ** gens - 2).toLocaleString('fr-FR')}
+        {known.length.toLocaleString('fr-FR')} place{s} connue{s}{whole ? ' · largeur selon les ancêtres connus' : ` sur ${(2 ** gens - 2).toLocaleString('fr-FR')}`}
       </BranchLegend>
       <TreeCanvas
+        ref={canvas}
         name={`roue|${id}`}
         label={`Roue d’ascendance de ${fullName(root)}`}
         bounds={{ x: -size / 2, y: -size / 2, w: size, h: size }}
@@ -246,7 +300,7 @@ export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
               father={father}
               mother={mother}
             >
-              {places.length > 1 && <p className="small muted">Présent à {places.length} places de la roue, toutes entourées.</p>}
+              {places.length > 1 && <p className="small muted">Présent à {places.length} places de la roue, toutes entourées.{whole && ' Son ascendance n’est dessinée qu’à la première.'}</p>}
             </AncestorPanel>
           )
         }
@@ -274,7 +328,7 @@ export function Wheel({ id, modes }: { id: string; modes: ReactNode }) {
                   <g
                     key={`${k.sosa}`}
                     className={`wheel-person branch-${branchOf(k.sosa)}`}
-                    style={{ '--tint': `${42 - 2.5 * k.gen}%` } as CSSProperties}
+                    style={{ '--tint': `${Math.max(26, 42 - 2.5 * k.gen)}%` } as CSSProperties}
                     {...press(() => setChosen(k.sosa))}
                     onDoubleClick={() => go('arbre', k.p.id)}
                     aria-pressed={k.sosa === chosen}
@@ -330,7 +384,7 @@ export function AncestryList({ id, modes }: { id: string; modes: ReactNode }) {
           Ascendance de {root.given} <span className="surname">{root.surname}</span>
         </h1>
         {modes}
-        <button className="btn export-only" onClick={() => window.print()}>Imprimer</button>
+        <button className="btn export-only not-phone" onClick={() => window.print()}>Imprimer</button>
         <a className="btn" href={href('fiche', root.id)}>Voir la fiche</a>
       </div>
       <p className="muted small">Un ancêtre présent par plusieurs lignées est cité une fois, sous son plus petit numéro.</p>
