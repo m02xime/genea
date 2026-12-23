@@ -32,10 +32,13 @@ export function BranchLegend({ hint, children }: { hint: string; children?: Reac
   )
 }
 
+/** Choix retenu pour « toutes » : il vaut aussi pour une personne dont l'ascendance est plus profonde. */
+const ALL = 999
+
 export function GenSelect({ value, most, onChange }: { value: number; most: number; onChange: (g: number) => void }) {
   return (
-    <select className="gen-select" value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label="Générations affichées">
-      {Array.from({ length: most - 1 }, (_, i) => i + 2).map((g) => <option key={g} value={g}>{g} générations</option>)}
+    <select className="gen-select" value={value} onChange={(e) => onChange(Number(e.target.value) === most ? ALL : Number(e.target.value))} aria-label="Générations affichées">
+      {Array.from({ length: most - 1 }, (_, i) => i + 2).map((g) => <option key={g} value={g}>{g === most ? 'Toutes les générations' : `${g} générations`}</option>)}
     </select>
   )
 }
