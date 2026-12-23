@@ -35,6 +35,15 @@ const fail = (error: { message: string } | null) => {
   if (error) throw new Error(frenchError(error))
 }
 
+/**
+ * Sans session (expirée, fermée depuis un autre appareil), le serveur ne renvoie aucune ligne au lieu d'une erreur :
+ * à vérifier avant de conclure qu'un arbre a été supprimé ou modifié ailleurs.
+ */
+async function requireSession() {
+  const { data, error } = await client().auth.getUser()
+  if (error || !data.user) throw new Error('Session expirée : reconnectez-vous pour continuer la synchronisation.')
+}
+
 export async function listTrees(): Promise<TreeSummary[]> {
   const { data, error } = await client().from('trees').select(SUMMARY).order('updated_at', { ascending: false })
   fail(error)
@@ -50,6 +59,7 @@ export async function getTree(id: string): Promise<TreeRecord> {
 export async function getTreeVersion(id: string): Promise<number | undefined> {
   const { data, error } = await client().from('trees').select('version').eq('id', id).maybeSingle()
   fail(error)
+  if (!data) await requireSession()
   return data?.version
 }
 
@@ -75,7 +85,10 @@ export async function saveTree(id: string, expectedVersion: number, gedcom: stri
     .eq('version', expectedVersion)
     .select('version')
   fail(error)
-  if (!data?.length) throw new ConflictError()
+  if (!data?.length) {
+    await requireSession()
+    throw new ConflictError()
+  }
   return data[0].version
 }
 

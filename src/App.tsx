@@ -38,6 +38,7 @@ import { isZip, NO_PERSON, readArchive, TREE_FILE } from './archive'
 import { setMediaTree } from './media'
 import { go, href, useRoute, useScrollMemory } from './router'
 import {
+  addVersion,
   deleteLocalTree, getLocalTree, getPref, listLocalTrees, migrateLegacy, newTreeId, putLocalTree, putMedia, renameLocalTree, setPref,
   type StoredTree, type TreeInfo,
 } from './storage'
@@ -788,11 +789,17 @@ export function App() {
             onClose={() => setConflictOpen(false)}
             onReload={async () => {
               setConflictOpen(false)
+              // La version écartée reste dans l'historique
+              if (db && tree) await addVersion(tree.id, 'version en ligne chargée', serializeAll(db.roots), db.persons.size).catch(() => undefined)
               await sync.reloadRemote()
               editor.toast('Version en ligne chargée')
             }}
             onOverwrite={async () => {
               setConflictOpen(false)
+              if (tree && sync.binding) {
+                const online = await getCloudTree(sync.binding.treeId).catch(() => null)
+                if (online) await addVersion(tree.id, 'version en ligne remplacée par celle de cet appareil', online.gedcom, online.person_count).catch(() => undefined)
+              }
               await sync.overwrite()
               editor.toast('Version de ce navigateur enregistrée en ligne')
             }}

@@ -205,14 +205,14 @@ export function ConflictDialog({ onReload, onOverwrite, onClose }: { onReload: (
       <div className="export-box">
         <button type="button" className="export-choice" onClick={onReload}>
           <b>⬇ Charger la version en ligne</b>
-          <span>Les modifications faites ici depuis le dernier enregistrement seront perdues.</span>
+          <span>Elle remplace la version de ce navigateur, avec les modifications faites ici.</span>
         </button>
         <button type="button" className="export-choice" onClick={onOverwrite}>
           <b>⬆ Garder la version de ce navigateur</b>
-          <span>Elle remplace la version en ligne ; les modifications faites ailleurs seront perdues.</span>
+          <span>Elle remplace la version en ligne, avec les modifications faites ailleurs.</span>
         </button>
       </div>
-      <p className="muted small">En cas de doute, exportez d’abord un .ged de sécurité (💾 Exporter).</p>
+      <p className="muted small">La version écartée reste sur cet appareil : menu ⋯ → Historique.</p>
     </Modal>
   )
 }

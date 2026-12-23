@@ -112,7 +112,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) throw new Error(translateAuthError(error.message))
     },
     signOut: async () => {
-      await supabase?.auth.signOut()
+      // Cet appareil seulement : par défaut, Supabase ferme la session de tous les appareils du compte
+      await supabase?.auth.signOut({ scope: 'local' })
     },
   }
   return <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>
